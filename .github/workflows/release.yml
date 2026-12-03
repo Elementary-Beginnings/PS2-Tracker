@@ -255,7 +255,10 @@ jobs:
     # same workflow as the test build (flatpak.yml), here with the environment
     # "release" and its Census service ID; a failure does not stop the release
     # (see the condition of the release job), the bundle is missing then
-    uses: ./.github/workflows/flatpak.yml
+    # a reusable workflow under ./ is resolved by GitHub from the same commit,
+    # not from the runner's filesystem; switching to $/ can only be verified
+    # with a real release run
+    uses: ./.github/workflows/flatpak.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
     with:

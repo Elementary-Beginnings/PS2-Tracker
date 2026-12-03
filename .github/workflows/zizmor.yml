@@ -1,0 +1,69 @@
+# Static analysis of the GitHub Actions setup with zizmor
+# (https://docs.zizmor.sh): workflows, local actions and dependabot.yml.
+#
+# Two jobs:
+# - "zizmor" fails on every finding that is not ignored inline with
+#   `# zizmor: ignore[audit]` (with a reason next to it). Read-only token.
+# - "zizmor (SARIF)" uploads the same results to code scanning. In SARIF mode
+#   zizmor always exits 0, so this job is not the gate. It needs
+#   security-events: write and is skipped for pull requests from forks, whose
+#   token cannot write security events.
+#
+# The zizmor version comes from the lock file in the pinned zizmor-action
+# commit (hash-checked wheels); Dependabot bumps the action and with it zizmor.
+name: zizmor
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/dependabot.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/dependabot.yml"
+
+permissions: {}
+
+concurrency:
+  group: zizmor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # check out the workflows; online audits read public action repos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          annotations: true
+
+  sarif:
+    name: zizmor (SARIF)
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # check out the workflows; online audits read public action repos
+      security-events: write # upload the SARIF results to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: true
