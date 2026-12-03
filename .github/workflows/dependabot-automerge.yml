@@ -19,7 +19,10 @@
 name: Dependabot auto-merge
 
 on:
-  workflow_run:
+  # workflow_run is intended here: the workflow always runs from main, checks
+  # out nothing, runs no code from the PR and only acts on dependabot[bot] PRs
+  # from this repository whose head commit is unchanged (see above).
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [CI, CodeQL, Dependency review, Flatpak]
     types: [completed]
 

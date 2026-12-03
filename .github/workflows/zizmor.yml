@@ -1,0 +1,87 @@
+# Static analysis of the GitHub Actions setup with zizmor
+# (https://docs.zizmor.sh): workflows, local actions and dependabot.yml.
+#
+# Two jobs:
+# - "zizmor" fails on every finding that is not ignored inline with
+#   `# zizmor: ignore[audit]` (with a reason next to it). Read-only token.
+# - "zizmor (SARIF)" uploads the same results to code scanning. In SARIF mode
+#   zizmor always exits 0, so this job is not the gate. It needs
+#   security-events: write and is skipped for pull requests from forks, whose
+#   token cannot write security events.
+#
+# zizmor is installed from PyPI with pinned hashes (.github/zizmor/
+# requirements.txt, kept current by Dependabot). zizmorcore/zizmor-action is
+# not used: the repository's action policy does not allow it.
+name: zizmor
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/dependabot.yml"
+      - ".github/zizmor/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/dependabot.yml"
+      - ".github/zizmor/**"
+
+permissions: {}
+
+concurrency:
+  group: zizmor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # check out the workflows; online audits read public action repos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install zizmor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --disable-pip-version-check \
+            --require-hashes --only-binary=:all: -r .github/zizmor/requirements.txt
+      - name: Run zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$RUNNER_TEMP/zizmor/bin/zizmor" --format=github --color=never .'
+
+  sarif:
+    name: zizmor (SARIF)
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # check out the workflows; online audits read public action repos
+      security-events: write # upload the SARIF results to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install zizmor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --disable-pip-version-check \
+            --require-hashes --only-binary=:all: -r .github/zizmor/requirements.txt
+      - name: Run zizmor (SARIF)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$RUNNER_TEMP/zizmor/bin/zizmor" --format=sarif . > "$RUNNER_TEMP/zizmor.sarif"'
+      - uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: ${{ runner.temp }}/zizmor.sarif
+          category: zizmor
