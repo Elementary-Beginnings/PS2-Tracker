@@ -5,6 +5,8 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] – 2026-12-05
+
 ### Fixed
 
 - Overlay transparency: the stats overlay and the pop-up window kept their first, larger window size after their content had become smaller (for example 360×420 instead of 336×321). With a right or bottom anchor the real window then reached past the monitor edge, onto the neighbouring monitor with two screens, and the window manager could move it. The windows now always have exactly the size of their content; the log line `overlay position check` shows `size`, `actual_size` and `size_ok`.
