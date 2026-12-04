@@ -155,9 +155,17 @@ button {
   padding: 0.42rem 0.85rem;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    color 0.12s,
+    filter 0.12s;
 }
-button:hover {
+button:hover:not(:disabled) {
   border-color: var(--muted);
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
 }
 button.primary {
   background: var(--accent);
@@ -165,8 +173,21 @@ button.primary {
   border-color: transparent;
   font-weight: 600;
 }
+button.primary:hover:not(:disabled) {
+  border-color: transparent;
+  filter: brightness(1.08);
+}
 button.danger {
   color: var(--danger);
+}
+button.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+/* icon + text inside a button or menu trigger */
+.btn-in {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
 }
 button:disabled {
   opacity: 0.5;
@@ -186,6 +207,14 @@ textarea {
 input[type="checkbox"],
 input[type="range"] {
   accent-color: var(--accent);
+}
+input:hover:not(:disabled):not(:focus),
+select:hover:not(:disabled):not(:focus),
+textarea:hover:not(:disabled):not(:focus) {
+  border-color: color-mix(in srgb, var(--muted) 60%, var(--line));
+}
+select {
+  cursor: pointer;
 }
 :focus-visible {
   outline: 2px solid var(--accent);
@@ -294,6 +323,9 @@ label.field > select {
   padding: var(--s1) var(--s2);
   color: var(--muted);
 }
+.tabs button:hover:not(:disabled) {
+  color: var(--text);
+}
 .tabs button[aria-selected="true"] {
   color: var(--accent);
   border-bottom-color: var(--accent);
@@ -348,8 +380,14 @@ details.menu > .items button:hover {
 .empty-state {
   display: grid;
   justify-items: start;
-  gap: var(--s1);
+  gap: 12px;
   padding: var(--s3);
+}
+.empty-state > :is(h2, h3, p) {
+  margin: 0;
+}
+.empty-state > p {
+  max-width: 62ch;
 }
 .sr-only {
   position: absolute;

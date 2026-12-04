@@ -2,6 +2,7 @@
   // Crosshair page, section "Hit feedback": per ESS event a tint flash or a
   // swapped crosshair PNG, with a static peak frame per event and live preview.
   import { t } from "../lib/i18n";
+  import Icon from "../lib/Icon.svelte";
   import { api, errorText, inTauri } from "../lib/api";
   import { draw, loadImage } from "../lib/crosshair";
   import type { Config, CrosshairItem, FxKind } from "../lib/types";
@@ -75,7 +76,7 @@
                 {#each items as it (it.file)}<option value={it.file}>{it.file.replace(/\.png$/, "")}</option>{/each}
               </select>
             {/if}
-            <button class="mini" onclick={() => preview(k)} disabled={!inTauri()} aria-label={t.crosshair.fx.previewAria(t.crosshair.fx.kinds[k] ?? k)}>▶ {t.crosshair.fx.preview}</button>
+            <button class="mini" onclick={() => preview(k)} disabled={!inTauri()} aria-label={t.crosshair.fx.previewAria(t.crosshair.fx.kinds[k] ?? k)}><span class="btn-in"><Icon name="play" size={12} />{t.crosshair.fx.preview}</span></button>
           </div>
           <div class="row">
             <label class="field">{t.crosshair.fx.duration(e.duration_ms)}

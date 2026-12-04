@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { ask } from "@tauri-apps/plugin-dialog";
   import { t } from "../lib/i18n";
+  import Icon from "../lib/Icon.svelte";
   import { api, errorText, inTauri, on } from "../lib/api";
   import type { Config, OutfitMember, SquadRow } from "../lib/types";
   import ClassIcon from "../lib/ClassIcon.svelte";
@@ -186,7 +187,7 @@
             <td class="num">{r.kills}</td>
             <td class="num">{r.deaths}</td>
             <td class="num">{r.revives}</td>
-            <td>{#if !r.own}<button class="mini" onclick={() => remove(r)} aria-label={t.squad.removeAria(r.name)}>✕</button>{/if}</td>
+            <td>{#if !r.own}<button class="mini" onclick={() => remove(r)} aria-label={t.squad.removeAria(r.name)}><Icon name="x" size={14} /></button>{/if}</td>
           </tr>
         {/each}
       </tbody>

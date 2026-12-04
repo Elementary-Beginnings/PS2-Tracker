@@ -83,8 +83,25 @@ WebKitGTK then paints without accelerated compositing. The log line
 `graphics environment` shows `compositing_source`. Switch off:
 `PS2_TRACKER_NO_COMPOSITING_FIX=1 ps2-tracker` or `[ui]`
 `webkit_compositing_workaround = false` in `config.toml`. A value you set
-yourself is kept. If the overlay still gets darker than its setting, please
-open a bug report with the log.
+yourself is kept.
+
+Since 1.3.0:
+
+- The overlay and pop-up windows have exactly the size of their content. Up
+  to 1.2.5 GTK kept their first, larger size (for example 360×420 instead of
+  336×321), so with a right or bottom anchor the real window reached past the
+  monitor edge, onto the neighbouring monitor with two screens. The log line
+  `overlay position check` shows `size`, `actual_size` and `size_ok`.
+- The card stays invisible until the overlay has loaded your settings; before,
+  the first frames used the built-in default opacity of 70 %.
+- What the overlay window itself draws is checked by a test
+  (`tools/e2e/overlay_alpha.sh`): the card keeps the configured opacity over
+  many repaints, after hiding and showing and after the move mode, with and
+  without the NVIDIA variables. If the overlay still gets darker than its
+  setting on your screen, the frames add up after the app, in the X server
+  (XWayland) or the compositor. Please open a bug report with the log, your
+  driver, XWayland and Plasma versions, and whether it also happens with
+  `PS2_TRACKER_NO_COMPOSITING_FIX=1`.
 
 ## Overlay or crosshair disappears in fullscreen
 

@@ -5,6 +5,20 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Overlay transparency: the stats overlay and the pop-up window kept their first, larger window size after their content had become smaller (for example 360×420 instead of 336×321). With a right or bottom anchor the real window then reached past the monitor edge, onto the neighbouring monitor with two screens, and the window manager could move it. The windows now always have exactly the size of their content; the log line `overlay position check` shows `size`, `actual_size` and `size_ok`.
+- Overlay transparency: the card stays invisible until the overlay has loaded your settings. Before, its first frames (and all frames, if loading the settings failed once) used the built-in default background opacity of 70 % instead of yours; a failed load is now retried.
+
+### Changed
+
+- Main window: the sidebar, buttons, menus and form fields share one look – consistent spacing and hover, pressed and keyboard focus states; empty states have tighter spacing; in narrow windows the menu button no longer covers the page title.
+
+### Added
+
+- Icons for every entry in the sidebar and in the menus (import, export, edit, remove, conditions, custom sound) and on buttons that used text symbols before (start, resume, stop, play, remove, refresh). The icons are line icons from Lucide (ISC license), drawn inline; `THIRD-PARTY-NOTICES.md` lists them.
+- `tools/e2e/overlay_alpha.sh`: end-to-end test that reads what the overlay window draws (through XComposite) while a session repaints it and checks the configured opacity and the window size.
+
 ## [1.2.5] – 2026-12-04
 
 ### Changed
