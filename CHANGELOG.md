@@ -5,6 +5,12 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.5] – 2026-12-04
+
+### Changed
+
+- Dependencies updated (no change in behaviour): `rust_xlsxwriter` 0.104 (Excel export), `zip` 9.8.2 (session files), `toml` 1.2.3 (configuration file), `chart.js` 4.6.2 (charts) and `svelte` 5.59.2 (user interface). `THIRD-PARTY-NOTICES.md` lists the new versions.
+
 ## [1.2.4] – 2026-11-27
 
 ### Fixed
