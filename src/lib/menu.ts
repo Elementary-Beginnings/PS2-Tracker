@@ -1,6 +1,8 @@
+import type { IconName } from "./icons";
+
 export type MenuItem =
   | { separator: true }
-  | { label: string; onclick: () => void; danger?: boolean; disabled?: boolean; title?: string };
+  | { label: string; onclick: () => void; danger?: boolean; disabled?: boolean; title?: string; icon?: IconName };
 
 export interface Rect {
   left: number;

@@ -92,8 +92,8 @@ fn find_monitor(app: &AppHandle, name: &str) -> Option<Monitor> {
 }
 
 /// The two overlay objects: the stats overlay and the achievement/voice pack
-/// pop-up. Both are windows like the crosshair window: not resizable, not
-/// focusable, click-through, on-screen-display type under X11/XWayland set
+/// pop-up. Both are windows like the crosshair window: fixed size (see
+/// [`pin_size`]), not focusable, click-through, on-screen-display type under X11/XWayland set
 /// once, never changed (a type change needs an unmap/map, after which the
 /// window manager may place it anew). Their size is the measured size of their
 /// content and only changes with the settings.
@@ -173,13 +173,39 @@ fn object_window(app: &AppHandle, obj: Obj) -> tauri::Result<WebviewWindow> {
         .always_on_top(true)
         .skip_taskbar(true)
         .shadow(false)
-        .resizable(false)
+        // resizable for GTK, but pinned to one size (see `pin_size`): GTK
+        // ignores a smaller size for a window that is not resizable
+        .resizable(true)
         .focused(false)
         .focusable(false)
         .visible(false)
         .visible_on_all_workspaces(true)
         .inner_size(f64::from(size.0), f64::from(size.1))
+        .min_inner_size(f64::from(size.0), f64::from(size.1))
+        .max_inner_size(f64::from(size.0), f64::from(size.1))
         .build()
+}
+
+/// Gives an overlay object window exactly `size` (physical pixels).
+///
+/// With `resizable(false)` GTK keeps the natural size of the content: the
+/// window grew but never shrank again. The stats overlay stayed at its first
+/// size (360x420) after its content measured 336x321, so the real window was
+/// larger than the size the placement used and, anchored right or bottom,
+/// reached past the monitor edge (checked on Xvfb with `xwininfo`, see
+/// `tools/e2e/overlay_alpha.sh`). Now the window is resizable for GTK and
+/// pinned through min = max = size, so the window manager offers no resizing.
+/// The limits are cleared first, so shrinking never sees min > max.
+fn pin_size(w: &WebviewWindow, size: (u32, u32)) -> tauri::Result<()> {
+    let s = PhysicalSize::new(size.0, size.1);
+    if w.inner_size().ok() == Some(s) {
+        return Ok(());
+    }
+    w.set_max_size(None::<PhysicalSize<u32>>)?;
+    w.set_min_size(None::<PhysicalSize<u32>>)?;
+    w.set_size(s)?;
+    w.set_min_size(Some(s))?;
+    w.set_max_size(Some(s))
 }
 
 /// Size step of the overlay for its monitor (see `overlay::size_factor`).
@@ -267,7 +293,7 @@ pub fn apply_object(app: &AppHandle, obj: Obj, reason: &str) -> tauri::Result<()
         return w.hide();
     }
     let (anchor, offset, size) = obj.geometry(&o);
-    w.set_size(PhysicalSize::new(size.0, size.1))?;
+    pin_size(&w, size)?;
     let mut placed = format!(
         "{} placed: size={}x{}, no monitor",
         obj.name(),
@@ -360,11 +386,17 @@ fn verify_position(app: &AppHandle, obj: Obj) {
                 return;
             };
             let ok = (actual.x - want.0).abs() <= 2 && (actual.y - want.1).abs() <= 2;
+            // the window must have the size the placement used (see pin_size)
+            let (_, _, size) = obj.geometry(&st.cfg().overlay);
+            let got = w.inner_size().ok();
             tracing::info!(
                 object = obj.name(),
                 requested = %format!("{},{}", want.0, want.1),
                 actual = %format!("{},{}", actual.x, actual.y),
                 ok,
+                size = %format!("{}x{}", size.0, size.1),
+                actual_size = %got.map_or("?".into(), |g| format!("{}x{}", g.width, g.height)),
+                size_ok = got.is_some_and(|g| g.width == size.0 && g.height == size.1),
                 "overlay position check"
             );
             if !ok {

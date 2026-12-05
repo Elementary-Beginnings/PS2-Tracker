@@ -3,6 +3,7 @@
   // rule (WM_CLASS / title / process name), never a window id.
   import { onMount } from "svelte";
   import { t } from "./i18n";
+  import Icon from "./Icon.svelte";
   import { api, errorText, inTauri } from "./api";
   import type { Config, FocusInfo, GameStatus, WindowEntry } from "./types";
 
@@ -87,7 +88,7 @@
         <option value={String(i)}>{w.matches ? "★ " : ""}{w.title || "–"} · {w.class || w.process}</option>
       {/each}
     </select>
-    <button onclick={refresh} disabled={!inTauri()}>↻ {t.gameWindow.refresh}</button>
+    <button onclick={refresh} disabled={!inTauri()}><span class="btn-in"><Icon name="refresh" size={14} />{t.gameWindow.refresh}</span></button>
     <button onclick={test} disabled={!inTauri()}>{t.gameWindow.test}</button>
   </div>
   <div class="small" role="status">

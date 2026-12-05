@@ -7,6 +7,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { demoOverview } from "../lib/demo";
   import Menu from "../lib/Menu.svelte";
+  import Icon from "../lib/Icon.svelte";
   import TriggerEditor from "./TriggerEditor.svelte";
   import { ago } from "../lib/format";
   import type { ImportResult, RemovedPack } from "../lib/types";
@@ -423,9 +424,9 @@
               <td>
                 {#each e.files as f (f)}
                   <div class="file">
-                    <button class="mini" title={t.voice.preview} onclick={() => run(() => api.voicePreviewFile(editing!.id, f))}>▶</button>
+                    <button class="mini" title={t.voice.preview} onclick={() => run(() => api.voicePreviewFile(editing!.id, f))}><Icon name="play" size={12} /></button>
                     <span class="mono small">{f}</span>
-                    <button class="mini danger" title={t.voice.remove} onclick={() => removeFile(e, f)}>✕</button>
+                    <button class="mini danger" title={t.voice.remove} onclick={() => removeFile(e, f)} aria-label={t.voice.remove}><Icon name="x" size={14} /></button>
                   </div>
                 {/each}
               </td>
@@ -465,7 +466,7 @@
       <tbody>
         {#each wizard.mapping as m (m.file)}
           <tr>
-            <td><button class="mini" onclick={() => run(() => api.voicePreviewForeign(wizard!.folder, m.file))}>▶</button></td>
+            <td><button class="mini" onclick={() => run(() => api.voicePreviewForeign(wizard!.folder, m.file))}><Icon name="play" size={12} /></button></td>
             <td class="mono small">{m.file}</td>
             <td>
               <select bind:value={m.event}>
@@ -501,13 +502,13 @@
           primary
           autoOpen={demoMenu === "import"}
           items={[
-            { label: t.voice.importFileZip, onclick: () => importPack(false), disabled: !inTauri() },
-            { label: t.voice.importFolder, onclick: () => importPack(true), disabled: !inTauri() },
+            { icon: "file", label: t.voice.importFileZip, onclick: () => importPack(false), disabled: !inTauri() },
+            { icon: "folder", label: t.voice.importFolder, onclick: () => importPack(true), disabled: !inTauri() },
             { separator: true },
-            { label: t.voice.mapFolder, onclick: () => startWizard(), disabled: !inTauri() },
+            { icon: "folderPlus", label: t.voice.mapFolder, onclick: () => startWizard(), disabled: !inTauri() },
           ]}
         >
-          {#snippet label()}⤓ {t.voice.import} ▾{/snippet}
+          {#snippet label()}<span class="btn-in"><Icon name="download" />{t.voice.import}<Icon name="chevronDown" size={14} /></span>{/snippet}
         </Menu>
         <span class="muted small">{t.voice.dropHint}</span>
       </div>
@@ -553,16 +554,16 @@
                 ariaLabel={t.voice.moreActions}
                 autoOpen={demoMenu === "pack" && i === sortedPacks.length - 1}
                 items={[
-                  { label: t.voice.edit, onclick: () => edit(p.id) },
-                  { label: t.voice.exportZip, onclick: () => exportPack(p.id, "open") },
-                  { label: t.voice.exportRecursion, title: t.voice.exportRecursionTitle, onclick: () => exportPack(p.id, "recursion") },
+                  { icon: "pencil", label: t.voice.edit, onclick: () => edit(p.id) },
+                  { icon: "upload", label: t.voice.exportZip, onclick: () => exportPack(p.id, "open") },
+                  { icon: "upload", label: t.voice.exportRecursion, title: t.voice.exportRecursionTitle, onclick: () => exportPack(p.id, "recursion") },
                   { separator: true },
                   p.id === STANDARD_ID
-                    ? { label: t.voice.removePack, danger: true, disabled: true, title: t.voice.removeBuiltIn, onclick: () => {} }
-                    : { label: t.voice.removePack, danger: true, onclick: () => askRemove(p) },
+                    ? { icon: "trash", label: t.voice.removePack, danger: true, disabled: true, title: t.voice.removeBuiltIn, onclick: () => {} }
+                    : { icon: "trash", label: t.voice.removePack, danger: true, onclick: () => askRemove(p) },
                 ]}
               >
-                {#snippet label()}…{/snippet}
+                {#snippet label()}<Icon name="more" />{/snippet}
               </Menu>
             </div>
             <div class="row small">
@@ -584,8 +585,8 @@
               <div class="spacer"></div>
               {#if p.active}
                 <span class="badge">{t.voice.rank((p.position ?? 0) + 1)}</span>
-                <button class="mini" aria-label={t.voice.up} onclick={() => move(p.id, -1)}>↑</button>
-                <button class="mini" aria-label={t.voice.down} onclick={() => move(p.id, 1)}>↓</button>
+                <button class="mini" aria-label={t.voice.up} onclick={() => move(p.id, -1)}><Icon name="arrowUp" size={14} /></button>
+                <button class="mini" aria-label={t.voice.down} onclick={() => move(p.id, 1)}><Icon name="arrowDown" size={14} /></button>
               {/if}
             </div>
           </article>
@@ -635,16 +636,16 @@
         </div>
         <span class="small src">{sourceOf(key)}</span>
         <label class="check small"><input type="checkbox" role="switch" checked={!v.muted.includes(key)} onchange={(e) => toggleMute(key, !e.currentTarget.checked)} aria-label={t.voice.toggleAria(ev.label)} /> {t.voice.on}</label>
-        <button class="mini" disabled={!inTauri()} onclick={() => run(() => api.voicePreviewEvent(key), undefined)} aria-label={t.voice.previewAria(ev.label)}>▶</button>
+        <button class="mini" disabled={!inTauri()} onclick={() => run(() => api.voicePreviewEvent(key), undefined)} aria-label={t.voice.previewAria(ev.label)}><Icon name="play" size={12} /></button>
         <Menu
           ariaLabel={t.voice.moreActions}
           items={[
-            { label: ev.rules.length ? t.voice.editTrigger : t.voice.chooseCondition, onclick: () => (editingTrigger = ev) },
-            { label: t.voice.chooseCustom, disabled: !inTauri(), onclick: () => setOverride(key) },
-            ...(v.overrides[key] ? [{ label: t.voice.clearCustom, danger: true, onclick: () => clearOverride(key) }] : []),
+            { icon: "filter", label: ev.rules.length ? t.voice.editTrigger : t.voice.chooseCondition, onclick: () => (editingTrigger = ev) },
+            { icon: "music", label: t.voice.chooseCustom, disabled: !inTauri(), onclick: () => setOverride(key) },
+            ...(v.overrides[key] ? [{ icon: "reset" as const, label: t.voice.clearCustom, danger: true, onclick: () => clearOverride(key) }] : []),
           ]}
         >
-          {#snippet label()}…{/snippet}
+          {#snippet label()}<Icon name="more" />{/snippet}
         </Menu>
       </div>
     {/snippet}
@@ -706,7 +707,7 @@
             <option value="">{t.voice.defaultDevice}</option>
             {#each devices as d (d)}<option value={d}>{d}</option>{/each}
           </select>
-          <button disabled={!inTauri()} onclick={() => run(() => api.voicePreviewEvent("kill"), t.voice.testPlayed)}>▶ {t.voice.testTone}</button>
+          <button disabled={!inTauri()} onclick={() => run(() => api.voicePreviewEvent("kill"), t.voice.testPlayed)}><span class="btn-in"><Icon name="play" size={14} />{t.voice.testTone}</span></button>
         </div>
       </label>
       <div class="row">

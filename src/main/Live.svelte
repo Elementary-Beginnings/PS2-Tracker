@@ -7,6 +7,7 @@
   import { demoLastSession } from "../lib/demo";
   import { canReopen, pauseLeft } from "../lib/resume";
   import SessionView from "./SessionView.svelte";
+  import Icon from "../lib/Icon.svelte";
 
   type Page = "live" | "sessions" | "characters" | "overlay" | "crosshair" | "voice" | "settings";
   let {
@@ -110,7 +111,7 @@
     {#if !inTauri()}<span class="badge">{t.app.previewBadge}</span>{/if}
     <div class="spacer"></div>
     {#if snapshot.active && left === null}
-      <button onclick={stop} aria-label={t.live.stopSession}>■ {t.live.stopSession}</button>
+      <button onclick={stop} aria-label={t.live.stopSession}><span class="btn-in"><Icon name="stop" size={14} />{t.live.stopSession}</span></button>
     {/if}
   </div>
   {#if left !== null}
@@ -118,8 +119,8 @@
       <strong>{t.live.pausedTitle(duration(left))}</strong>
       <p class="muted small">{t.live.pausedHint}</p>
       <div class="row">
-        <button class="primary" onclick={resumeNow} disabled={!inTauri()}>▶ {t.live.resumeNow}</button>
-        <button onclick={stop} disabled={!inTauri()}>■ {t.live.stopSession}</button>
+        <button class="primary" onclick={resumeNow} disabled={!inTauri()}><span class="btn-in"><Icon name="play" size={14} />{t.live.resumeNow}</span></button>
+        <button onclick={stop} disabled={!inTauri()}><span class="btn-in"><Icon name="stop" size={14} />{t.live.stopSession}</span></button>
       </div>
     </div>
   {/if}
@@ -140,12 +141,12 @@
           {#each chars as c (c.id)}<option value={String(c.id)}>{c.name}</option>{/each}
         </select>
       {/if}
-      <button class="primary" onclick={start} disabled={!inTauri()}>▶ {t.live.startSession}</button>
+      <button class="primary" onclick={start} disabled={!inTauri()}><span class="btn-in"><Icon name="play" size={14} />{t.live.startSession}</span></button>
       {#if last}
         <!-- the wrapper carries the tooltip: disabled buttons get no hover events -->
         <span title={reopenTitle}>
           <button onclick={reopen} disabled={!inTauri() || !reopenOk} aria-label={`${t.live.resumeLast}: ${reopenTitle}`}
-            >↻ {t.live.resumeLast}</button
+            ><span class="btn-in"><Icon name="reset" size={14} />{t.live.resumeLast}</span></button
           >
         </span>
       {/if}

@@ -5,6 +5,7 @@
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
   import { placeMenu, type MenuItem } from "./menu";
+  import Icon from "./Icon.svelte";
 
   let {
     items,
@@ -21,6 +22,8 @@
   let menu = $state<HTMLDivElement>();
   let pos = $state({ left: 0, top: 0 });
   const id = `menu-${Math.random().toString(36).slice(2, 9)}`;
+  /** One icon column for the whole menu, so labels line up even where an item has none. */
+  const withIcons = $derived(items.some((it) => "icon" in it && it.icon));
 
   function buttons(): HTMLButtonElement[] {
     return menu ? [...menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")] : [];
@@ -117,7 +120,8 @@
           onclick={() => {
             hide();
             it.onclick();
-          }}>{it.label}</button
+          }}
+          >{#if withIcons}<span class="mi">{#if it.icon}<Icon name={it.icon} />{/if}</span>{/if}{it.label}</button
         >
       {/if}
     {/each}
@@ -126,6 +130,11 @@
 
 <style>
   .menu-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    min-height: 30px;
     padding: 4px var(--s1);
     border-radius: 8px;
   }
@@ -148,10 +157,23 @@
     box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
   }
   .menu-pop button {
+    display: flex;
+    gap: 10px;
+    align-items: center;
     text-align: left;
     border: none;
     background: transparent;
     white-space: nowrap;
+    padding: 7px 12px;
+  }
+  .mi {
+    display: inline-flex;
+    width: 16px;
+    justify-content: center;
+    color: var(--muted);
+  }
+  .menu-pop button.danger .mi {
+    color: inherit;
   }
   .menu-pop button:hover:not(:disabled),
   .menu-pop button:focus-visible {

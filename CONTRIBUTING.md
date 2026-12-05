@@ -59,8 +59,14 @@ fullscreen window that holds the pointer (`tools/e2e/grabwin.c`), with Ctrl+F2
 taken by another client like KWin does (`tools/e2e/grabkey.c`): every way out of
 the move mode is checked. `tools/e2e/squad_live.sh` adds a squad member at
 runtime (debug-only CLI `--debug-squad-add <id> <name>`) and checks the live ESS
-subscription and the OBS/overlay snapshot. Both need a debug build and
-`pnpm build`, and only stop processes on their own display.
+subscription and the OBS/overlay snapshot. `tools/e2e/overlay_alpha.sh` reads
+the ARGB content of the stats overlay window through XComposite
+(`tools/e2e/alphaprobe.c`) while a session repaints it, and checks that the
+card keeps the configured opacity (also after hiding/showing and the move mode)
+and that the window has the measured content size; prefix it with
+`WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1` for the
+NVIDIA set-up. All three need a debug build and `pnpm build`, and only stop
+processes on their own display.
 After changing dependencies, regenerate `THIRD-PARTY-NOTICES.md` with
 `python3 -I tools/third_party_notices.py`. Releases, the update signature and
 the AUR package are described in `docs/release.md`.

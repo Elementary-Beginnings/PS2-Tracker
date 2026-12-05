@@ -99,15 +99,25 @@
         await refreshState();
       }),
     ];
-    (async () => {
-      o = (await api.getConfig()).overlay;
-      bg = await api.toastBackground();
-      snap = await api.getSnapshot();
-      await refreshState();
-      ready = true;
-    })();
+    // Until the settings are loaded the card stays invisible: it would show
+    // the built-in default opacity (70 %) instead of the configured one. A
+    // failed load is retried instead of keeping the defaults for good.
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      try {
+        o = (await api.getConfig()).overlay;
+        bg = await api.toastBackground();
+        snap = await api.getSnapshot();
+        await refreshState();
+        ready = true;
+      } catch {
+        retry = setTimeout(load, 1000);
+      }
+    };
+    load();
     return () => {
       clearInterval(clock);
+      clearTimeout(retry);
       un.forEach((p) => p.then((f) => f()));
     };
   });
@@ -175,6 +185,7 @@
   class="ov style-{o.style}"
   class:obs
   class:ghost={edit && !preview}
+  class:pending={!obs && !preview && !ready}
   role="presentation"
   class:compact={o.compact}
   class:demo={demo && !preview}
@@ -663,7 +674,8 @@
   }
   /* move mode: the real window keeps its size and type but shows nothing;
      the move layer draws the object */
-  .ov.ghost {
+  .ov.ghost,
+  .ov.pending {
     visibility: hidden;
   }
   /* screenshots only: game-like test backgrounds */

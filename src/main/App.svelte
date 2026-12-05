@@ -16,31 +16,33 @@
   import SettingsPage from "./SettingsPage.svelte";
   import Squad from "./Squad.svelte";
   import Wizard from "./Wizard.svelte";
+  import Icon from "../lib/Icon.svelte";
+  import type { IconName } from "../lib/icons";
 
   type Page = "live" | "sessions" | "analytics" | "squad" | "characters" | "overlay" | "crosshair" | "voice" | "settings";
-  const groups: { title: string | null; items: { id: Page; label: string; icon: string }[] }[] = [
+  const groups: { title: string | null; items: { id: Page; label: string; icon: IconName }[] }[] = [
     {
       title: t.nav.groupSession,
       items: [
-        { id: "live", label: t.nav.live, icon: "●" },
-        { id: "sessions", label: t.nav.sessions, icon: "☰" },
-        { id: "analytics", label: t.nav.analytics, icon: "▥" },
-        { id: "squad", label: t.nav.squad, icon: "♜" },
+        { id: "live", label: t.nav.live, icon: "activity" },
+        { id: "sessions", label: t.nav.sessions, icon: "history" },
+        { id: "analytics", label: t.nav.analytics, icon: "chart" },
+        { id: "squad", label: t.nav.squad, icon: "users" },
       ],
     },
     {
       title: t.nav.groupCustomize,
       items: [
-        { id: "overlay", label: t.nav.overlay, icon: "▣" },
-        { id: "crosshair", label: t.nav.crosshair, icon: "✛" },
-        { id: "voice", label: t.nav.voice, icon: "♪" },
+        { id: "overlay", label: t.nav.overlay, icon: "layers" },
+        { id: "crosshair", label: t.nav.crosshair, icon: "crosshair" },
+        { id: "voice", label: t.nav.voice, icon: "volume" },
       ],
     },
     {
       title: null,
       items: [
-        { id: "characters", label: t.nav.characters, icon: "♟" },
-        { id: "settings", label: t.nav.settings, icon: "⚙" },
+        { id: "characters", label: t.nav.characters, icon: "user" },
+        { id: "settings", label: t.nav.settings, icon: "settings" },
       ],
     },
   ];
@@ -182,7 +184,7 @@
 </script>
 
 <div class="shell" class:open={navOpen}>
-  <button class="burger" aria-label={t.nav.menu} aria-expanded={navOpen} onclick={() => (navOpen = !navOpen)}>☰</button>
+  <button class="burger" aria-label={t.nav.menu} aria-expanded={navOpen} onclick={() => (navOpen = !navOpen)}><Icon name="menu" size={18} /></button>
   <nav aria-label={t.nav.main}>
     <div class="brand">
       <span class="logo" aria-hidden="true"></span>
@@ -192,7 +194,7 @@
       {#if g.title}<div class="group">{g.title}</div>{:else}<div class="sep"></div>{/if}
       {#each g.items as p (p.id)}
         <button class="nav" class:active={page === p.id} aria-current={page === p.id ? "page" : undefined} onclick={() => go(p.id)}>
-          <span class="ico" aria-hidden="true">{p.icon}</span>{p.label}
+          <span class="ico"><Icon name={p.icon} size={17} /></span>{p.label}
         </button>
       {/each}
     {/each}
@@ -260,7 +262,7 @@
 
   {#if message}
     <div class="toast" class:error={message.error} role={message.error ? "alert" : "status"}>
-      <span aria-hidden="true">{message.error ? "⚠" : "✓"}</span>{message.text}
+      <span class="toast-ic"><Icon name={message.error ? "alert" : "check"} /></span>{message.text}
     </div>
   {/if}
 </div>
@@ -310,16 +312,24 @@
   }
   .nav {
     display: flex;
-    gap: var(--s1);
+    gap: 10px;
     align-items: center;
+    min-height: 36px;
     text-align: left;
     background: transparent;
     border: 1px solid transparent;
     border-left: 3px solid transparent;
-    padding: var(--s1) 12px;
+    padding: 6px 12px 6px 10px;
+    transition:
+      background-color 0.12s,
+      color 0.12s;
   }
   .nav:hover {
     background: var(--panel);
+    border-color: transparent;
+  }
+  .nav:focus-visible {
+    outline-offset: -2px;
   }
   .nav.active {
     background: var(--panel);
@@ -328,8 +338,14 @@
     font-weight: 600;
   }
   .ico {
-    width: 1.1rem;
-    text-align: center;
+    display: inline-flex;
+    width: 18px;
+    justify-content: center;
+    color: var(--muted);
+  }
+  .nav:hover .ico,
+  .nav.active .ico {
+    color: inherit;
   }
   .spacer {
     flex: 1;
@@ -438,6 +454,14 @@
   .toast.error {
     border-left-color: var(--danger);
   }
+  .toast-ic {
+    display: inline-flex;
+    padding-top: 2px;
+    color: var(--good);
+  }
+  .toast.error .toast-ic {
+    color: var(--danger);
+  }
   @media (max-width: 1100px) {
     .shell {
       grid-template-columns: 1fr;
@@ -454,14 +478,23 @@
       transform: none;
     }
     .burger {
-      display: block;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      padding: 0;
       position: fixed;
       top: var(--s1);
       left: var(--s1);
       z-index: 41;
     }
+    .shell.open .burger {
+      left: calc(232px + var(--s1));
+    }
+    /* room for the menu button above the page title */
     main {
-      padding-top: var(--s4);
+      padding: calc(var(--s4) + var(--s3)) var(--s3) var(--s3);
     }
   }
 </style>
