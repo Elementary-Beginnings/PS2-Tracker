@@ -5,6 +5,8 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.1] – 2026-12-05
+
 ### Security
 
 - Imports accept only what the open dialog or a drop onto the window can give: an existing file with the expected type (session `.json`/`.xlsx`, voice pack `.rtst_vpk`/`.zip` or a folder, sound `.ogg`/`.mp3`/`.wav`/`.flac`, crosshair `.png`) outside the app's own folders. Before, the import commands read any path they were given.
