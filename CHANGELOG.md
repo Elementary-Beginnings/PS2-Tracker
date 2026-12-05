@@ -5,6 +5,10 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `tools/e2e/overlay_focus.sh`: end-to-end test of the overlay across focus changes (game, another program, page changes in the main window, quick bursts), with and without auto hide; checks after every return to the game that the overlay window keeps the configured opacity, its visual, its window type and its size. No change in the app.
+
 ## [1.3.0] – 2026-12-05
 
 ### Fixed
