@@ -604,7 +604,6 @@ fn parse_outfit_members(rows: &[Value]) -> Vec<OutfitMember> {
     v
 }
 
-#[cfg(feature = "app")]
 /// Reads a response body in chunks and stops with an error as soon as it
 /// grows past `max` bytes (also when no or a wrong Content-Length is sent).
 /// Errors carry no URL (it contains the service ID).
@@ -628,6 +627,7 @@ async fn read_limited(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>
     Ok(out)
 }
 
+#[cfg(feature = "app")]
 fn is_transient(e: &CensusError) -> bool {
     match e {
         CensusError::Http(h) => {

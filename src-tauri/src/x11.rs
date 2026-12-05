@@ -276,6 +276,7 @@ pub fn window_diag(title: &str) -> Result<WindowDiag, String> {
 }
 
 /// `_KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY` -> `ON_SCREEN_DISPLAY`.
+#[cfg(any(target_os = "linux", test))]
 pub fn short_type(name: &str) -> &str {
     name.strip_prefix("_KDE_NET_WM_WINDOW_TYPE_")
         .or_else(|| name.strip_prefix("_NET_WM_WINDOW_TYPE_"))
