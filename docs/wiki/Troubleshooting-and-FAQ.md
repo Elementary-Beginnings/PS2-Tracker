@@ -103,6 +103,32 @@ Since 1.3.0:
   driver, XWayland and Plasma versions, and whether it also happens with
   `PS2_TRACKER_NO_COMPOSITING_FIX=1`.
 
+### Overlay loses its transparency when you switch programs
+
+Since 1.3.1 the log (`~/.local/state/ps2-tracker/ps2-tracker.log`) has one line
+`overlay x11 diagnostics` after the overlay is shown or hidden or the focus
+changes (Linux with X11 or XWayland only; at most one line per window every
+two seconds, `skipped` counts the events in between). It lists the reason, the
+focus state (`Game`, `Other`, `Unknown`), your opacity setting
+(`config_opacity`) and what the X server reports for the window: `xid`,
+`visual`, `depth` (32 = with transparency), `map_state`, `window_type`
+(`ON_SCREEN_DISPLAY,NOTIFICATION` is expected) and `net_wm_opacity` /
+`frame_opacity` (`unset` unless the window manager or a window rule dims the
+window).
+
+To report the problem: start the tracker, switch from the game to another
+program and back until the overlay loses its transparency, note the time,
+then attach these lines from around that time:
+
+```bash
+grep -E "overlay x11 diagnostics|overlay position check|X11 window type" \
+  ~/.local/state/ps2-tracker/ps2-tracker.log | tail -n 60
+```
+
+If `depth`, `visual`, `window_type` and `net_wm_opacity` stay the same before
+and after the overlay turned opaque, the app's window did not change and the
+cause is in the compositor (KWin) or XWayland.
+
 ## Overlay or crosshair disappears in fullscreen
 
 - **KDE Plasma:** the app runs through XWayland and uses the “on-screen

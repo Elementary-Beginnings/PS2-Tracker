@@ -15,6 +15,7 @@ mod engine;
 mod focus;
 mod hotkeys;
 mod obs;
+mod open_source;
 mod save_target;
 mod state;
 mod sync;
@@ -134,6 +135,7 @@ fn init_state() -> Result<AppState, Box<dyn std::error::Error>> {
         overlay_corrections: Default::default(),
         overlay_selected: AtomicU8::new(0),
         x11_types: Mutex::new(HashMap::new()),
+        overlay_diag: Default::default(),
         move_session: Mutex::new(None),
         notices: Mutex::new(notices),
         voice: Mutex::new(VoiceState {

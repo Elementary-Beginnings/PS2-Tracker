@@ -14,6 +14,11 @@ use crate::ratelimit::{Backoff, RateLimiter};
 
 pub const CENSUS_BASE: &str = "https://census.daybreakgames.com";
 
+/// Largest Census API response that is read (the biggest real answers, item
+/// lists with `c:limit=5000`, stay far below). Bigger bodies are cut off with
+/// an error instead of being held in memory.
+pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub enum CensusError {
     #[cfg(feature = "app")]
@@ -104,6 +109,8 @@ pub struct CensusClient {
     retries: u32,
     /// Per-request timeout below the client-wide 45 s (interactive lookups).
     request_timeout: Option<Duration>,
+    /// Upper bound for one response body ([`MAX_RESPONSE_BYTES`]; smaller in tests).
+    max_response_bytes: usize,
 }
 
 /// Without the service ID (logs).
@@ -146,6 +153,7 @@ impl CensusClient {
             interactive_limiter: Arc::new(RateLimiter::new(Duration::from_millis(250))),
             retries: 3,
             request_timeout: None,
+            max_response_bytes: MAX_RESPONSE_BYTES,
         })
     }
 
@@ -195,22 +203,10 @@ impl CensusClient {
                 "image {id}: content type {ty:?}"
             )));
         }
-        if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
-            return Err(CensusError::Shape(format!("image {id}: too large")));
-        }
-        let mut resp = resp;
-        let mut out = Vec::new();
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| CensusError::Http(e.without_url()))?
-        {
-            out.extend_from_slice(&chunk);
-            if out.len() > max_bytes {
-                return Err(CensusError::Shape(format!("image {id}: too large")));
-            }
-        }
-        Ok(out)
+        read_limited(resp, max_bytes).await.map_err(|e| match e {
+            CensusError::Shape(_) => CensusError::Shape(format!("image {id}: too large")),
+            other => other,
+        })
     }
 
     /// Fetches a collection and returns the `<collection>_list` array.
@@ -250,7 +246,9 @@ impl CensusClient {
             req = req.timeout(t);
         }
         let resp = req.send().await?.error_for_status()?;
-        let body: Value = resp.json().await?;
+        let bytes = read_limited(resp, self.max_response_bytes).await?;
+        let body: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| CensusError::Shape(format!("{collection}: invalid JSON ({e})")))?;
         parse_list(collection, body)
     }
 
@@ -607,6 +605,29 @@ fn parse_outfit_members(rows: &[Value]) -> Vec<OutfitMember> {
 }
 
 #[cfg(feature = "app")]
+/// Reads a response body in chunks and stops with an error as soon as it
+/// grows past `max` bytes (also when no or a wrong Content-Length is sent).
+/// Errors carry no URL (it contains the service ID).
+#[cfg(feature = "app")]
+async fn read_limited(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, CensusError> {
+    let too_large = || CensusError::Shape(format!("response larger than {max} bytes"));
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Err(too_large());
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| CensusError::Http(e.without_url()))?
+    {
+        if out.len() + chunk.len() > max {
+            return Err(too_large());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
 fn is_transient(e: &CensusError) -> bool {
     match e {
         CensusError::Http(h) => {
@@ -830,6 +851,93 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    /// One HTTP answer on a local port: `body` of `len` bytes, optionally
+    /// without Content-Length (chunked), so the limit must hold while reading.
+    #[cfg(feature = "app")]
+    async fn one_answer(body: Vec<u8>, chunked: bool) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let head = if chunked {
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n".to_owned()
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                )
+            };
+            let _ = sock.write_all(head.as_bytes()).await;
+            if chunked {
+                for part in body.chunks(1024) {
+                    let _ = sock
+                        .write_all(format!("{:x}\r\n", part.len()).as_bytes())
+                        .await;
+                    let _ = sock.write_all(part).await;
+                    let _ = sock.write_all(b"\r\n").await;
+                }
+                let _ = sock.write_all(b"0\r\n\r\n").await;
+            } else {
+                let _ = sock.write_all(&body).await;
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[cfg(feature = "app")]
+    fn small_client(base: &str, max: usize) -> CensusClient {
+        CensusClient {
+            retries: 0,
+            max_response_bytes: max,
+            ..CensusClient::with_base(base, "secretid123").unwrap()
+        }
+    }
+
+    /// Oversized answers are refused while reading, with and without
+    /// Content-Length; answers within the limit still parse.
+    #[cfg(feature = "app")]
+    #[tokio::test]
+    async fn responses_are_read_with_a_size_limit() {
+        let big = format!(
+            "{{\"character_list\":[{{\"pad\":\"{}\"}}],\"returned\":1}}",
+            "x".repeat(8 * 1024)
+        )
+        .into_bytes();
+        for chunked in [false, true] {
+            let base = one_answer(big.clone(), chunked).await;
+            let err = small_client(&base, 4096)
+                .get("character", &[])
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(&err, CensusError::Shape(m) if m.contains("larger than 4096")),
+                "chunked={chunked}: {err}"
+            );
+            assert!(!err.to_string().contains("secretid123"));
+        }
+        let base = one_answer(big.clone(), true).await;
+        let rows = small_client(&base, 64 * 1024)
+            .get("character", &[])
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+    }
+
+    /// A body that is not JSON is a shape error, not a panic or retry.
+    #[cfg(feature = "app")]
+    #[tokio::test]
+    async fn invalid_json_is_a_shape_error() {
+        let base = one_answer(b"<html>busy</html>".to_vec(), false).await;
+        let err = small_client(&base, 4096)
+            .get("character", &[])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CensusError::Shape(_)), "{err}");
+    }
 
     #[test]
     fn parses_error_and_list() {

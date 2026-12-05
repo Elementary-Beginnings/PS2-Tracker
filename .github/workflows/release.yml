@@ -37,6 +37,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   NODE_VERSION: "26.13.1"
+  # fixed Rust release instead of the moving "stable" (raise it by hand
+  # together with the local toolchain; docs/release.md)
+  RUST_TOOLCHAIN: "1.100.1"
 
 jobs:
   verify:
@@ -124,7 +127,7 @@ jobs:
           package-manager-cache: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - run: pnpm install --frozen-lockfile
       - name: Build (release binary)
         env:
@@ -136,19 +139,20 @@ jobs:
           check_embedded target/release/ps2-tracker
           mkdir -p out
           bash tools/linux_tarball.sh target/release/ps2-tracker out/ps2-tracker-x86_64-linux.tar.gz
+      # The signing key is not in the environment of the build and bundle
+      # steps (third-party build scripts run there); a separate step signs
+      # the finished file.
       - name: AppImage
+        run: |
+          pnpm tauri bundle --bundles appimage
+          cp target/release/bundle/appimage/*.AppImage out/ps2-tracker-x86_64.AppImage
+          ls -l out
+      - name: Updater signature (AppImage)
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then UPD="--config src-tauri/tauri.updater.conf.json"; else UPD=""; fi
-          # shellcheck disable=SC2086
-          pnpm tauri bundle --bundles appimage $UPD
-          cp target/release/bundle/appimage/*.AppImage out/ps2-tracker-x86_64.AppImage
-          for f in target/release/bundle/appimage/*.AppImage.sig; do
-            if [ -e "$f" ]; then cp "$f" out/ps2-tracker-x86_64.AppImage.sig; fi
-          done
-          ls -l out
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: bash tools/updater_sign.sh "$VERSION" out/ps2-tracker-x86_64.AppImage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
@@ -223,26 +227,27 @@ jobs:
           package-manager-cache: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - run: pnpm install --frozen-lockfile
       - name: Build (NSIS setup)
         env:
           CENSUS_DEFAULT_SERVICE_ID: ${{ secrets.CENSUS_DEFAULT_SERVICE_ID }}
           SYNC_DISCORD_CLIENT_ID: ${{ vars.SYNC_DISCORD_CLIENT_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           . tools/ci_build_env.sh
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then UPD="--config src-tauri/tauri.updater.conf.json"; else UPD=""; fi
-          # shellcheck disable=SC2086
-          pnpm tauri build --bundles nsis $UPD
+          pnpm tauri build --bundles nsis
           check_embedded target/release/ps2-tracker.exe
           mkdir -p out
           cp target/release/bundle/nsis/*-setup.exe out/ps2-tracker-x64-setup.exe
-          for f in target/release/bundle/nsis/*-setup.exe.sig; do
-            if [ -e "$f" ]; then cp "$f" out/ps2-tracker-x64-setup.exe.sig; fi
-          done
           ls -l out
+      # signed in its own step: the key never reaches the build (vite, build
+      # scripts of the dependencies)
+      - name: Updater signature (NSIS setup)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: bash tools/updater_sign.sh "$VERSION" out/ps2-tracker-x64-setup.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows

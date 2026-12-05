@@ -169,6 +169,124 @@ pub fn set_window_type(title: &str, osd: bool) -> Result<Window, String> {
     Ok(win)
 }
 
+/// What the X server reports about one of our windows, for the overlay
+/// diagnostics line (read only, nothing is changed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowDiag {
+    pub xid: u32,
+    /// Visual of the window; a 32-bit ARGB visual is needed for transparency.
+    pub visual: u32,
+    pub depth: u8,
+    /// "viewable", "unviewable" or "unmapped".
+    pub map_state: &'static str,
+    /// `_NET_WM_WINDOW_TYPE`, atom names without the common prefix.
+    pub window_type: Vec<String>,
+    /// `_NET_WM_WINDOW_OPACITY` (0..=0xffffffff), if a client or the window
+    /// manager set it on our window or its frame.
+    pub opacity: Option<u32>,
+    pub frame_opacity: Option<u32>,
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn window_diag(_title: &str) -> Result<WindowDiag, String> {
+    Err("X11 diagnostics exist only on Linux".into())
+}
+
+/// Reads [`WindowDiag`] for our window `title` (no waiting: a window that the
+/// window manager does not list yet is an error).
+#[cfg(target_os = "linux")]
+pub fn window_diag(title: &str) -> Result<WindowDiag, String> {
+    use x11rb::protocol::xproto::MapState;
+    let (conn, screen) = x11rb::connect(None).map_err(|e| format!("X server: {e}"))?;
+    let root = conn.setup().roots[screen].root;
+    // a hidden (unmapped) window is no longer in _NET_CLIENT_LIST: use the id
+    // seen last time, if that window still exists and is ours
+    static SEEN: std::sync::Mutex<Vec<(String, Window)>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let win = match find_own_window(&conn, root, title)? {
+        Some(w) => {
+            seen.retain(|(t, _)| t != title);
+            seen.push((title.to_owned(), w));
+            w
+        }
+        None => {
+            let pid_atom = atom(&conn, "_NET_WM_PID")?;
+            seen.iter()
+                .find(|(t, _)| t == title)
+                .map(|&(_, w)| w)
+                .filter(|&w| {
+                    prop32(&conn, w, pid_atom, AtomEnum::CARDINAL.into()).first()
+                        == Some(&std::process::id())
+                })
+                .ok_or_else(|| format!("window \"{title}\" not in _NET_CLIENT_LIST"))?
+        }
+    };
+    drop(seen);
+    let attrs = conn
+        .get_window_attributes(win)
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?;
+    let depth = conn
+        .get_geometry(win)
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?
+        .depth;
+    let type_atom = atom(&conn, "_NET_WM_WINDOW_TYPE")?;
+    let window_type = prop32(&conn, win, type_atom, AtomEnum::ATOM.into())
+        .into_iter()
+        .map(|a| {
+            conn.get_atom_name(a)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| String::from_utf8_lossy(&r.name).into_owned())
+                .map_or_else(|| format!("{a:#x}"), |n| short_type(&n).to_owned())
+        })
+        .collect();
+    let opacity_atom = atom(&conn, "_NET_WM_WINDOW_OPACITY")?;
+    let opacity = prop32(&conn, win, opacity_atom, AtomEnum::CARDINAL.into())
+        .first()
+        .copied();
+    // the window manager's frame (parent below the root), if reparented
+    let frame_opacity = conn
+        .query_tree(win)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|t| t.parent)
+        .filter(|&p| p != root && p != 0)
+        .and_then(|p| {
+            prop32(&conn, p, opacity_atom, AtomEnum::CARDINAL.into())
+                .first()
+                .copied()
+        });
+    Ok(WindowDiag {
+        xid: win,
+        visual: attrs.visual,
+        depth,
+        map_state: match attrs.map_state {
+            MapState::VIEWABLE => "viewable",
+            MapState::UNVIEWABLE => "unviewable",
+            _ => "unmapped",
+        },
+        window_type,
+        opacity,
+        frame_opacity,
+    })
+}
+
+/// `_KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY` -> `ON_SCREEN_DISPLAY`.
+pub fn short_type(name: &str) -> &str {
+    name.strip_prefix("_KDE_NET_WM_WINDOW_TYPE_")
+        .or_else(|| name.strip_prefix("_NET_WM_WINDOW_TYPE_"))
+        .unwrap_or(name)
+}
+
+/// `_NET_WM_WINDOW_OPACITY` as a percentage for the log.
+pub fn opacity_percent(v: u32) -> f64 {
+    (f64::from(v) / f64::from(u32::MAX) * 1000.0).round() / 10.0
+}
+
 /// Result of opening the move layer: did it get the input focus, and is the
 /// pointer free (or does another client, i.e. the game in mouse look, hold a
 /// pointer grab)? `None` = could not be determined.
@@ -306,7 +424,23 @@ fn probe_pointer(conn: &impl Connection, win: Window) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::backend_from_env;
+    use super::{backend_from_env, opacity_percent, short_type};
+
+    #[test]
+    fn diag_formatting() {
+        assert_eq!(
+            short_type("_KDE_NET_WM_WINDOW_TYPE_ON_SCREEN_DISPLAY"),
+            "ON_SCREEN_DISPLAY"
+        );
+        assert_eq!(
+            short_type("_NET_WM_WINDOW_TYPE_NOTIFICATION"),
+            "NOTIFICATION"
+        );
+        assert_eq!(short_type("OTHER"), "OTHER");
+        assert_eq!(opacity_percent(u32::MAX), 100.0);
+        assert_eq!(opacity_percent(0), 0.0);
+        assert_eq!(opacity_percent(u32::MAX / 2), 50.0);
+    }
 
     #[test]
     fn backend_detection() {
