@@ -76,8 +76,8 @@ int main(int argc, char **argv) {
             int mode = 1;
             for (int i = 1; i < 255; i++)
                 if (hist[i] > hist[mode]) mode = i;
-            printf("%d depth=%d size=%dx%d alpha_mode=%d share=%.2f transparent=%.2f opaque=%.2f\n", s, a.depth,
-                   a.width, a.height, mode, semi ? (double)hist[mode] / semi : 0.0,
+            printf("%d depth=%d visual=0x%lx size=%dx%d alpha_mode=%d share=%.2f transparent=%.2f opaque=%.2f\n", s,
+                   a.depth, XVisualIDFromVisual(a.visual), a.width, a.height, mode, semi ? (double)hist[mode] / semi : 0.0,
                    (double)hist[0] / (a.width * a.height), (double)hist[255] / (a.width * a.height));
             XDestroyImage(img);
         }

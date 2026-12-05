@@ -65,8 +65,11 @@ the ARGB content of the stats overlay window through XComposite
 card keeps the configured opacity (also after hiding/showing and the move mode)
 and that the window has the measured content size; prefix it with
 `WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1` for the
-NVIDIA set-up. All three need a debug build and `pnpm build`, and only stop
-processes on their own display.
+NVIDIA set-up. `tools/e2e/overlay_focus.sh` measures the same after many focus
+changes between a fullscreen game stand-in (`tools/e2e/grabwin.c`), another
+program (`tools/e2e/plainwin.c`) and page changes in the main window, with
+`AUTO_HIDE=true|false`. All of them need a debug build and `pnpm build`, and
+only stop processes on their own display.
 After changing dependencies, regenerate `THIRD-PARTY-NOTICES.md` with
 `python3 -I tools/third_party_notices.py`. Releases, the update signature and
 the AUR package are described in `docs/release.md`.
