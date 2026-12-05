@@ -1,6 +1,7 @@
 //! Overlay and crosshair windows. Both are our own transparent windows –
 //! there is no access to the game.
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use base64::Engine as _;
@@ -236,6 +237,104 @@ fn log_overlay(app: &AppHandle, obj: Obj, shown: bool, reason: &str, detail: &st
     *slot = line;
 }
 
+/// Throttle of the overlay X11 diagnostics: at most one line per object every
+/// [`DiagGate::INTERVAL_MS`]; skipped events are counted and reported with
+/// the next line, so the log cannot fill up when the focus flips quickly.
+#[derive(Debug, Default)]
+pub struct DiagGate {
+    last: HashMap<&'static str, (u64, u32)>,
+}
+
+impl DiagGate {
+    pub const INTERVAL_MS: u64 = 2000;
+
+    /// `Some(skipped since the last line)` if a line may be written now.
+    pub fn allow(&mut self, object: &'static str, now_ms: u64) -> Option<u32> {
+        let slot = self.last.entry(object).or_insert((0, 0));
+        if slot.0 != 0 && now_ms.saturating_sub(slot.0) < Self::INTERVAL_MS {
+            slot.1 += 1;
+            return None;
+        }
+        let skipped = slot.1;
+        *slot = (now_ms.max(1), 0);
+        Some(skipped)
+    }
+}
+
+/// Reasons that are not overlay show/hide/focus events (dragging, content
+/// size reports): no diagnostics line for them.
+fn diag_reason(reason: &str) -> bool {
+    reason != "move" && reason != "content size"
+}
+
+/// Diagnostics for overlay transparency problems (Linux, X11/XWayland only):
+/// after each show/hide/focus event one throttled line with the reason, the
+/// focus state, the configured opacity and what the X server reports about
+/// the window (XID, visual, depth, `_NET_WM_WINDOW_TYPE`,
+/// `_NET_WM_WINDOW_OPACITY`). Read in a background thread shortly after the
+/// change, so the window manager has handled the map/unmap. Changes nothing.
+fn diag_overlay(
+    app: &AppHandle,
+    obj: Obj,
+    shown: bool,
+    reason: &str,
+    focus: FocusState,
+    o: &OverlaySettings,
+) {
+    if !cfg!(target_os = "linux") || !x11::is_x11_backend() || !diag_reason(reason) {
+        return;
+    }
+    let st = state(app);
+    let Some(skipped) = lock(&st.overlay_diag).allow(obj.name(), now_ms()) else {
+        return;
+    };
+    let opacity = format!(
+        "{:.2}",
+        match obj {
+            Obj::Stats => o.background_opacity,
+            Obj::Popup => o.popup_opacity,
+        }
+    );
+    let reason = reason.to_owned();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let pct = |v: Option<u32>| {
+            v.map_or_else(
+                || "unset".to_owned(),
+                |v| format!("{}%", x11::opacity_percent(v)),
+            )
+        };
+        match x11::window_diag(obj.title()) {
+            Ok(d) => tracing::info!(
+                object = obj.name(),
+                shown,
+                reason,
+                focus = ?focus,
+                config_opacity = %opacity,
+                xid = format!("{:#x}", d.xid),
+                visual = format!("{:#x}", d.visual),
+                depth = d.depth,
+                map_state = d.map_state,
+                window_type = d.window_type.join(","),
+                net_wm_opacity = pct(d.opacity),
+                frame_opacity = pct(d.frame_opacity),
+                skipped,
+                "overlay x11 diagnostics"
+            ),
+            Err(e) => tracing::info!(
+                object = obj.name(),
+                shown,
+                reason,
+                focus = ?focus,
+                config_opacity = %opacity,
+                skipped,
+                error = %e,
+                "overlay x11 diagnostics"
+            ),
+        }
+    });
+}
+
 /// A pop-up starts: map the pop-up window now and hide it again once the
 /// pop-up has faded out, unless a newer one came in the meantime. Without
 /// this the empty transparent window stayed mapped, and on KWin/XWayland it
@@ -290,7 +389,9 @@ pub fn apply_object(app: &AppHandle, obj: Obj, reason: &str) -> tauri::Result<()
     };
     if let Some(why) = hidden {
         log_overlay(app, obj, false, reason, why);
-        return w.hide();
+        let res = w.hide();
+        diag_overlay(app, obj, false, reason, focus, &o);
+        return res;
     }
     let (anchor, offset, size) = obj.geometry(&o);
     pin_size(&w, size)?;
@@ -335,6 +436,7 @@ pub fn apply_object(app: &AppHandle, obj: Obj, reason: &str) -> tauri::Result<()
     w.set_ignore_cursor_events(moving || o.click_through)?;
     log_overlay(app, obj, true, reason, &placed);
     ensure_window_type(app, obj.label(), true);
+    diag_overlay(app, obj, true, reason, focus, &o);
     if reason != "move" {
         verify_position(app, obj);
     }
@@ -1290,7 +1392,23 @@ pub fn show_main(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::crosshair_window_size;
+    use super::{DiagGate, crosshair_window_size, diag_reason};
+
+    #[test]
+    fn diag_gate_throttles_per_object() {
+        let mut g = DiagGate::default();
+        assert_eq!(g.allow("stats", 10_000), Some(0));
+        assert_eq!(g.allow("stats", 10_500), None);
+        assert_eq!(g.allow("stats", 11_000), None);
+        // another object has its own slot
+        assert_eq!(g.allow("popup", 10_600), Some(0));
+        // after the interval: one line, with the number of skipped events
+        assert_eq!(g.allow("stats", 12_000), Some(2));
+        assert_eq!(g.allow("stats", 14_100), Some(0));
+        assert!(!diag_reason("move"));
+        assert!(!diag_reason("content size"));
+        assert!(diag_reason("focus watcher"));
+    }
 
     #[test]
     fn crosshair_window_keeps_parity() {

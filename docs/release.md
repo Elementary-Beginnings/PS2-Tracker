@@ -84,6 +84,12 @@ persisted credentials, no caches in release builds, no `pull_request_target`;
 checked with `zizmor`. Downloads can be verified with
 `gh attestation verify <file> --repo Elementary-Beginnings/ps2-tracker`.
 
+Rust toolchain: CI and the release build use a fixed Rust release
+(`RUST_TOOLCHAIN` in `ci.yml` and `release.yml`, not the moving `stable`), so a
+new compiler cannot change a release unnoticed. Dependabot does not update it:
+raise it by hand in both files, in its own pull request (fuzzing keeps
+`nightly`, which `cargo fuzz` needs).
+
 ### Repository settings (maintainer)
 
 - **Environment `release`** (*Settings → Environments*): deployment rules
@@ -148,8 +154,11 @@ pnpm tauri signer generate -w ~/.tauri/ps2-tracker.key
    `src-tauri/tauri.conf.json` under `plugins.updater.pubkey`. Without it the
    app shows under *Settings → Updates & Discord*: “In-app updates are not set
    up yet” and never asks for updates.
-3. With the secret set, `linux` and `windows` create the `.sig` files
-   (`src-tauri/tauri.updater.conf.json`) and `release` writes `latest.json`
+3. With the secret set, `linux` and `windows` create the `.sig` files in a
+   separate step after the build (`tools/updater_sign.sh`, `tauri signer sign
+   --app-version`): the key is never in the environment of the build steps,
+   where vite and the build scripts of the dependencies run. `release` writes
+   `latest.json`
    (`tools/updater_manifest.py`). The app's endpoint is
    `https://github.com/Elementary-Beginnings/ps2-tracker/releases/latest/download/latest.json`.
 

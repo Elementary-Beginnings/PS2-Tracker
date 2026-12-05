@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::engine::{self, current_snapshot};
+use crate::open_source::{self, Source};
 use crate::state::{AppState, EssStatus, lock, now};
 use crate::{audio, focus, hotkeys, obs, windows};
 
@@ -202,6 +203,11 @@ pub struct ImportOutcome {
 /// by the tracker). Checked before anything is stored; duplicates are skipped.
 #[tauri::command]
 pub fn import_session(app: AppHandle, st: S<'_>, path: PathBuf) -> R<ImportOutcome> {
+    let path = open_source::check(
+        &path,
+        Source::File(open_source::SESSION_FILES),
+        &own_dirs(&st),
+    )?;
     let f = sessionfile::read_file(&path).map_err(e)?;
     f.validate(now()).map_err(e)?;
     let mut s = f.session.clone();
@@ -920,6 +926,11 @@ pub fn voice_add_file(st: S<'_>, id: String, event: String, source: PathBuf) -> 
     if !voicepack::is_known_event(&event) {
         return Err("unknown event".into());
     }
+    let source = open_source::check(
+        &source,
+        Source::File(open_source::AUDIO_FILES),
+        &own_dirs(&st),
+    )?;
     let (_, mut pack) = packloader::load_any(&pack_dir(&st, &id)?).map_err(e)?;
     let ext = source
         .extension()
@@ -972,6 +983,11 @@ pub struct ImportResult {
 /// Import from .rtst_vpk, ZIP or folder; the format is detected automatically.
 #[tauri::command]
 pub fn voice_import(st: S<'_>, path: PathBuf) -> R<ImportResult> {
+    let path = open_source::check(
+        &path,
+        Source::FileOrDir(open_source::PACK_FILES),
+        &own_dirs(&st),
+    )?;
     let (format, pack) = packloader::import(&path, &st.paths.voicepacks_dir()).map_err(e)?;
     tracing::info!(
         id = %pack.id,
@@ -999,6 +1015,11 @@ pub fn voice_import(st: S<'_>, path: PathBuf) -> R<ImportResult> {
 /// original does not break it. Returns the path of the copy.
 #[tauri::command]
 pub fn voice_set_override(app: AppHandle, st: S<'_>, event: String, source: PathBuf) -> R<PathBuf> {
+    let source = open_source::check(
+        &source,
+        Source::File(open_source::AUDIO_FILES),
+        &own_dirs(&st),
+    )?;
     crate::audio::check_audio(&source)?;
     let meta = std::fs::metadata(&source).map_err(e)?;
     if !meta.is_file() || meta.len() > voicepack::MAX_FILE_BYTES {
@@ -1241,7 +1262,8 @@ pub fn voice_output_devices() -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn voice_propose_mapping(folder: PathBuf) -> R<Vec<MappingProposal>> {
+pub fn voice_propose_mapping(st: S<'_>, folder: PathBuf) -> R<Vec<MappingProposal>> {
+    let folder = open_source::check(&folder, Source::Dir, &own_dirs(&st))?;
     voicepack::propose_mapping(&folder).map_err(e)
 }
 
@@ -1254,15 +1276,17 @@ pub struct MappingRequest {
 
 #[tauri::command]
 pub fn voice_create_from_mapping(st: S<'_>, request: MappingRequest) -> R<String> {
+    let folder = open_source::check(&request.folder, Source::Dir, &own_dirs(&st))?;
     let lib = st.paths.voicepacks_dir();
     std::fs::create_dir_all(&lib).map_err(e)?;
-    voicepack::create_pack_from_mapping(&request.folder, &lib, request.meta, &request.mapping)
+    voicepack::create_pack_from_mapping(&folder, &lib, request.meta, &request.mapping)
         .map(|p| p.id)
         .map_err(e)
 }
 
 #[tauri::command(async)]
 pub fn voice_preview_foreign(folder: PathBuf, file: String, st: S<'_>) -> R<String> {
+    let folder = open_source::check(&folder, Source::Dir, &own_dirs(&st))?;
     let rel = voicepack::safe_relative(&file).ok_or("unsafe path")?;
     st.audio.preview(folder.join(rel), 1.0)
 }
@@ -1300,6 +1324,11 @@ pub fn crosshair_list(st: S<'_>) -> Vec<CrosshairItem> {
 
 #[tauri::command]
 pub fn crosshair_import(st: S<'_>, path: PathBuf) -> R<String> {
+    let path = open_source::check(
+        &path,
+        Source::File(open_source::IMAGE_FILES),
+        &own_dirs(&st),
+    )?;
     crosshair::import(&path, &st.paths.crosshairs_dir()).map_err(e)
 }
 

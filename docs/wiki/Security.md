@@ -26,6 +26,10 @@ we aim to confirm a report within 7 days.
   stream messages; `fuzz/`, weekly in CI). No `unsafe` code except a few
   documented Win32 calls in `src-tauri/src/win_console.rs` (console, cursor
   clip rectangle, `ShellExecuteW` for links and folders).
+- Files the app reads or writes on request of the window are checked in the
+  backend: imports only from an existing file of the expected type (or a
+  folder) outside the app's own folders, exports only to a plain file with the
+  expected extension outside them. Census answers are read with a size limit.
 - Tauri capabilities minimal per window, CSP without remote content.
 
 Everything with source code locations:
@@ -43,11 +47,13 @@ Everything with source code locations:
 ## Supply chain
 
 - CI on GitHub-hosted runners: `cargo audit`, `cargo deny` (advisories,
-  licences, sources), `pnpm audit`, gitleaks.
+  licences, sources), `pnpm audit`, gitleaks over the files and the whole
+  Git history; a fixed Rust release for CI and release builds.
 - CodeQL (Rust, JavaScript/TypeScript, workflows), OpenSSF Scorecard,
   dependency review on pull requests, Dependabot with a 7-day cooldown.
 - Workflows with minimal permissions per job, actions pinned to commit SHAs,
-  checked with zizmor; release secrets only in a protected environment.
+  checked with zizmor; release secrets only in a protected environment. The
+  updater signing key is only present in the signing step, not while building.
 
 ## Accepted advisories
 

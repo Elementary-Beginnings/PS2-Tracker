@@ -5,8 +5,18 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.1] – 2026-12-05
+
+### Security
+
+- Imports accept only what the open dialog or a drop onto the window can give: an existing file with the expected type (session `.json`/`.xlsx`, voice pack `.rtst_vpk`/`.zip` or a folder, sound `.ogg`/`.mp3`/`.wav`/`.flac`, crosshair `.png`) outside the app's own folders. Before, the import commands read any path they were given.
+- Census API answers are read with an upper limit of 32 MB; a larger or broken answer ends with an error instead of being held in memory.
+- Release builds: the updater signing key is no longer in the environment of the build steps (vite and the build scripts of the dependencies run there); the AppImage and the Windows setup are signed in a separate step after the build (`tools/updater_sign.sh`). The signatures stay bound to the version.
+- CI: the secret scan (gitleaks) also checks the whole Git history, not only the files; CI and release builds use a fixed Rust release (1.100.1) instead of the moving `stable`.
+
 ### Added
 
+- Log line `overlay x11 diagnostics` (Linux, X11/XWayland) after the overlay is shown, hidden or the focus changes: reason, focus state, configured opacity, the window's XID, visual, depth, window type and `_NET_WM_WINDOW_OPACITY`; at most one line per window every two seconds. It helps to find out why the overlay can lose its transparency when switching programs; the wiki page *Troubleshooting* says which lines to send. No change in behaviour.
 - `tools/e2e/overlay_focus.sh`: end-to-end test of the overlay across focus changes (game, another program, page changes in the main window, quick bursts), with and without auto hide; checks after every return to the game that the overlay window keeps the configured opacity, its visual, its window type and its size. No change in the app.
 
 ## [1.3.0] – 2026-12-05

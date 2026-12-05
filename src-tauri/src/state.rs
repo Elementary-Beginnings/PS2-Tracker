@@ -87,6 +87,8 @@ pub struct AppState {
     pub overlay_selected: AtomicU8,
     /// X11 window type applied per window label (true = on-screen display).
     pub x11_types: Mutex<HashMap<&'static str, bool>>,
+    /// Throttle of the overlay X11 diagnostics lines (`windows::diag_overlay`).
+    pub overlay_diag: Mutex<crate::windows::DiagGate>,
     /// Hotkeys that could not be registered: (combination, action, reason).
     pub hotkey_failures: Mutex<Vec<(String, &'static str, String)>>,
     /// Messages for the main window from the start (shown once).
