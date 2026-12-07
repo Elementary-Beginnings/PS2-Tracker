@@ -5,8 +5,6 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-Planned as 1.4.0 (the version files say 1.4.0 already; `tools/release.sh 1.4.0` dates this section).
-
 ### Security
 
 - serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: a `RawValue` from a map skipped the JSON validation, and parsing a `Value` from untrusted input could overflow the stack).
