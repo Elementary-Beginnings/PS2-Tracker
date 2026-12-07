@@ -36,7 +36,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-rust_xlsxwriter = { version = "0.104.0", default-features = false }
+rust_xlsxwriter = { version = "0.105.0", default-features = false }
 base64 = "0.23.1"
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # desktop app only (feature "app")
