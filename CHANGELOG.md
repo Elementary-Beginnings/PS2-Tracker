@@ -5,6 +5,8 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] – 2026-12-07
+
 ### Security
 
 - serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: a `RawValue` from a map skipped the JSON validation, and parsing a `Value` from untrusted input could overflow the stack).
