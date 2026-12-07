@@ -7,6 +7,10 @@ after [SemVer](https://semver.org/).
 
 Planned as 1.4.0 (the version files say 1.4.0 already; `tools/release.sh 1.4.0` dates this section).
 
+### Security
+
+- serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: a `RawValue` from a map skipped the JSON validation, and parsing a `Value` from untrusted input could overflow the stack).
+
 ### Fixed
 
 - Overlay cut off at the bottom (Linux and Windows): the window took the size of its content only once per settings change, so later changes were missed – class icons arriving from Census, rows filling up (a squad or kill feed row with badge and icon was taller than an empty one), late fonts or another monitor scale. The last squad or weapon row and the lower edge of the card were cut off. The overlay and the pop-up now report every real size change of their content, and feed, squad and weapon rows have a fixed height.
