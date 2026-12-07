@@ -12,6 +12,8 @@ const block = (name) => {
 };
 const ACCENTS = block("ACCENTS");
 const SURFACES = block("SURFACES");
+const FEED = block("FEED");
+const OVERLAY_PANEL = block("OVERLAY_PANEL");
 
 const lin = (c) => {
   c /= 255;
@@ -36,6 +38,11 @@ for (const mode of ["dark", "light"]) {
     ["good on panel", s.good, s.panel, 4.5],
     ["bad on panel", s.bad, s.panel, 4.5],
   ];
+  for (const [kind, c] of Object.entries(FEED[mode])) {
+    checks.push([`kill feed ${kind} on panel`, c, s.panel, 4.5]);
+    checks.push([`kill feed ${kind} on bg`, c, s.bg, 4.5]);
+    if (mode === "dark") checks.push([`overlay: kill feed ${kind} on card`, c, OVERLAY_PANEL.bg, 4.5]);
+  }
   for (const [name, a] of Object.entries(ACCENTS[mode])) {
     checks.push([`${name}: accent text on panel`, a.accent, s.panel, 4.5]);
     checks.push([`${name}: accent text on bg-2 (sidebar)`, a.accent, s.bg2, 4.5]);

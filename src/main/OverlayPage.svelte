@@ -5,6 +5,9 @@
   import type { Config, HotkeyFailure, MonitorInfo } from "../lib/types";
   import HotkeyInput from "../lib/HotkeyInput.svelte";
   import GameWindowPicker from "../lib/GameWindowPicker.svelte";
+  import Overlay from "../overlay/Overlay.svelte";
+  import { demoSnapshot } from "../lib/demo";
+  import { SECTION_KEYS, TILE_KEYS, move, sectionsOf, tilesOf, type TileKey } from "../lib/overlayLayout";
 
   let {
     config,
@@ -35,6 +38,36 @@
   }
 
   const o = $derived(config.overlay);
+  const sample = demoSnapshot(new URLSearchParams("faction=3"));
+
+  // ---- layout: tiles (on/off, order), blocks (order), row counts
+  const activeTiles = $derived(tilesOf(o));
+  /** All tiles in the editor: the shown ones in their order, then the others. */
+  const tileList = $derived([...activeTiles, ...TILE_KEYS.filter((k) => !activeTiles.includes(k))]);
+  const sectionList = $derived(sectionsOf(o));
+  function setTiles(list: TileKey[]) {
+    o.tiles = [...list];
+    save();
+  }
+  function toggleTile(k: TileKey, on: boolean) {
+    setTiles(on ? [...activeTiles, k] : activeTiles.filter((x) => x !== k));
+  }
+  function moveTile(k: TileKey, by: -1 | 1) {
+    const i = activeTiles.indexOf(k);
+    if (i >= 0) setTiles(move(activeTiles, i, by));
+  }
+  function moveSection(i: number, by: -1 | 1) {
+    o.sections = move(sectionList, i, by);
+    save();
+  }
+  function setRows(key: "feed_rows" | "weapon_rows", v: number) {
+    o[key] = Math.max(1, Math.min(10, Math.round(v) || 1));
+    save();
+  }
+  function resetLayout() {
+    Object.assign(o, { tiles: [], sections: [], feed_rows: 0, weapon_rows: 0, show_header: true });
+    save();
+  }
 
   const ANCHORS = ["top-left", "top-center", "top-right", "center", "bottom-left", "bottom-center", "bottom-right"];
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -123,14 +156,10 @@
 <div class="grid cols">
   <section class="card grid">
     <h3>{t.overlay.preview}</h3>
-    <div class="mini" style:--bgA={o.background_opacity} aria-hidden="true">
-      <div class="mp head"><b>DemoSoldierTR</b><span>12:34</span></div>
-      {#if o.show_stats}<div class="mp stats"><span>K/D <b>2.00</b></span><span>KPM <b>0.93</b></span><span>HSR <b>26 %</b></span></div>{/if}
-      {#if o.show_comparison}<div class="mp small">K/D ▲ +82 % · KPM ▲ +107 %</div>{/if}
-      {#if o.show_killfeed}<div class="mp small">✕ Enemy A · ⌖ HS<br />☠ Enemy B{#if !o.compact}<br />⛟ Sunderer{/if}</div>{/if}
-      {#if o.show_weapons && !o.compact}<div class="mp small">Weapon 1 · 30 · 30 %</div>{/if}
-      {#if o.show_squad}<div class="mp small">1 DemoMedic 3.44<br />2 DemoSoldierTR 2.00<br />3 –</div>{/if}
+    <div class="mini" aria-hidden="true">
+      <Overlay preview settings={o} {sample} />
     </div>
+    <p class="muted small">{t.overlay.layout.previewNote}</p>
     <h3>{t.overlay.display}</h3>
     <label class="check"><input type="checkbox" bind:checked={o.enabled} onchange={() => save()} /> {t.overlay.show}</label>
     <label class="check"><input type="checkbox" bind:checked={o.click_through} onchange={() => save()} /> {t.overlay.clickThrough}</label>
@@ -216,6 +245,46 @@
   </section>
 
   <section class="card grid">
+    <h3>{t.overlay.layout.title}</h3>
+    <p class="muted small">{t.overlay.layout.intro}</p>
+    <label class="check"><input type="checkbox" checked={o.show_header !== false} onchange={(e) => { o.show_header = e.currentTarget.checked; save(); }} /> {t.overlay.layout.header}</label>
+    <fieldset class="obj">
+      <legend>{t.overlay.layout.tiles}</legend>
+      <ul class="order">
+        {#each tileList as k (k)}
+          {@const on = activeTiles.includes(k)}
+          {@const i = activeTiles.indexOf(k)}
+          <li class:off={!on}>
+            <label class="check"><input type="checkbox" checked={on} onchange={(e) => toggleTile(k, e.currentTarget.checked)} /> {t.overlay.layout.tileNames[k]}</label>
+            <span class="spacer"></span>
+            <button class="mini-b" disabled={!on || i === 0} onclick={() => moveTile(k, -1)} aria-label={t.overlay.layout.up(t.overlay.layout.tileNames[k] ?? k)}>▲</button>
+            <button class="mini-b" disabled={!on || i === activeTiles.length - 1} onclick={() => moveTile(k, 1)} aria-label={t.overlay.layout.down(t.overlay.layout.tileNames[k] ?? k)}>▼</button>
+          </li>
+        {/each}
+      </ul>
+    </fieldset>
+    <fieldset class="obj">
+      <legend>{t.overlay.layout.sections}</legend>
+      <ul class="order">
+        {#each sectionList as k, i (k)}
+          <li>
+            <span>{t.overlay.layout.sectionNames[k]}</span>
+            <span class="spacer"></span>
+            <button class="mini-b" disabled={i === 0} onclick={() => moveSection(i, -1)} aria-label={t.overlay.layout.up(t.overlay.layout.sectionNames[k] ?? k)}>▲</button>
+            <button class="mini-b" disabled={i === SECTION_KEYS.length - 1} onclick={() => moveSection(i, 1)} aria-label={t.overlay.layout.down(t.overlay.layout.sectionNames[k] ?? k)}>▼</button>
+          </li>
+        {/each}
+      </ul>
+      <div class="row">
+        <label class="field">{t.overlay.layout.feedRows}
+          <input class="n" type="number" min="1" max="10" step="1" value={o.feed_rows || (o.compact ? 3 : 5)} onchange={(e) => setRows("feed_rows", Number(e.currentTarget.value))} />
+        </label>
+        <label class="field">{t.overlay.layout.weaponRows}
+          <input class="n" type="number" min="1" max="10" step="1" value={o.weapon_rows || 4} onchange={(e) => setRows("weapon_rows", Number(e.currentTarget.value))} />
+        </label>
+      </div>
+    </fieldset>
+    <button onclick={resetLayout}>{t.overlay.layout.reset}</button>
     <h3>{t.overlay.widgets}</h3>
     {#each widgets as w (w.key)}
       <label class="check"><input type="checkbox" bind:checked={o[w.key]} onchange={() => save()} /> {w.label}</label>
@@ -314,29 +383,40 @@
   .presets {
     margin-bottom: var(--s2);
   }
+  /* the real overlay with sample data, in the flow of the page */
   .mini {
     display: grid;
-    gap: 4px;
+    justify-items: start;
     padding: 12px;
     border-radius: 8px;
     min-height: 140px;
-    align-content: start;
+    overflow: auto;
     background: linear-gradient(135deg, #6b7a55, #33424f 50%, #b8c2c9);
-    color: #f2f3f5;
-    text-shadow:
-      0 0 2px #000,
-      0 1px 2px #000;
   }
-  .mp {
-    background: rgb(10 12 16 / var(--bgA));
-    border-left: 3px solid var(--accent);
-    border-radius: 6px;
-    padding: 4px 8px;
+  .mini :global(.ov) {
+    position: static;
   }
-  .mp.head,
-  .mp.stats {
+  .order {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .order li {
     display: flex;
-    gap: 12px;
-    justify-content: space-between;
+    gap: var(--s1);
+    align-items: center;
+  }
+  .order li.off {
+    color: var(--muted);
+  }
+  .spacer {
+    flex: 1;
+  }
+  .mini-b {
+    padding: 0 0.45rem;
+    font-size: 0.75rem;
+    min-height: 1.6rem;
   }
 </style>

@@ -23,6 +23,16 @@ pub enum StoreError {
     NotFound(i64),
 }
 
+/// Stored sessions of one character (see [`Store::character_summaries`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CharacterSummary {
+    pub character_id: String,
+    pub name: String,
+    pub sessions: u32,
+    pub last_seen: i64,
+    pub faction_id: Option<u32>,
+}
+
 /// Short form for the session list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionSummary {
@@ -342,6 +352,30 @@ impl Store {
         Ok(closed)
     }
 
+    /// Every character with stored sessions: latest name, number of sessions,
+    /// last activity (end, or start of a running session) and faction.
+    /// Used by the squad page to list formerly tracked players.
+    pub fn character_summaries(&self) -> Result<Vec<CharacterSummary>, StoreError> {
+        let c = self.conn();
+        let mut st = c.prepare(
+            "SELECT s.character_id,
+                    (SELECT character_name FROM sessions n WHERE n.character_id = s.character_id
+                     ORDER BY n.started_at DESC LIMIT 1),
+                    COUNT(*), MAX(COALESCE(s.ended_at, s.started_at)), MAX(s.faction_id)
+             FROM sessions s GROUP BY s.character_id",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(CharacterSummary {
+                character_id: r.get(0)?,
+                name: r.get(1)?,
+                sessions: r.get(2)?,
+                last_seen: r.get(3)?,
+                faction_id: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Deletes all stored sessions of one character (squad: "remove and delete
     /// data"). Returns the number of sessions deleted.
     pub fn delete_sessions_of(&self, character_id: &str) -> Result<usize, StoreError> {
@@ -613,6 +647,29 @@ mod tests {
             st.load_session(id, SessionConfig::default()),
             Err(StoreError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn character_summaries_group_by_character() {
+        let st = Store::in_memory().unwrap();
+        assert!(st.character_summaries().unwrap().is_empty());
+        let mut a = sample();
+        a.end(200);
+        st.save_session(&mut a).unwrap();
+        let mut b = sample();
+        b.started_at = 300;
+        st.save_session(&mut b).unwrap(); // running: its start counts
+        let mut other = Session::new(2, "Other", Some(1), 600, SessionConfig::default());
+        other.end(700);
+        st.save_session(&mut other).unwrap();
+        let mut all = st.character_summaries().unwrap();
+        all.sort_by(|x, y| x.character_id.cmp(&y.character_id));
+        assert_eq!(all.len(), 2);
+        assert_eq!((all[0].sessions, all[0].last_seen), (2, 300));
+        assert_eq!(
+            (all[1].name.as_str(), all[1].last_seen, all[1].faction_id),
+            ("Other", 700, Some(1))
+        );
     }
 
     #[test]

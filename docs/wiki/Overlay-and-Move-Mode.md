@@ -22,6 +22,20 @@ game:
   achievement background, compact mode (three kill feed rows), K/D incl.
   revives, and the optional block “Squad top 3”, see
   [Squad and Outfit Tracking](Squad-and-Outfit-Tracking);
+- **Layout** (Overlay page, with a live preview on sample data): head line on
+  or off; the stat tiles (K/D, K/D incl. revives, KPM, HSR, streak, kills,
+  deaths, revives, XP/h) each on or off and in any order; the order of the
+  blocks (session stats, comparison, kill feed, Squad top 3, weapons); the
+  number of kill feed and weapon rows (1–10). *Default layout* goes back to the
+  set of 1.3. The window always has exactly the size of its content and
+  follows every change;
+- kill feed rows are one line each: an icon (weapon for kills – or the
+  picture of the weapon used, see *Settings → Appearance* –, skull for deaths,
+  crossed-out person in violet for teamkills, vehicle for vehicle rows), a short label (*Kill*, *Death*, *Veh. kill*,
+  *Veh. lost*, *TK*) and the other player with outfit tag; weapon names are
+  shortened in the overlay (the quoted name such as *Butcher*, else the model
+  code such as *LB00* or *MG-A1*; the tooltip and the live page show the full
+  name);
 - *Only show while the game window is active* hides the overlay while another
   window is in front (game window picker as on the
   [Crosshair](Crosshair#only-while-the-game-is-active) page);
@@ -67,6 +81,15 @@ Then the app cannot register the key: the log shows
 and the move layer suggests Ctrl+Escape or the tray menu. Free the key in the
 KDE system settings (*Keyboard → Shortcuts → KWin*) or choose another key on the
 Overlay page.
+
+**Windows:** the layer maps positions through the area its window really has
+(read from the backend), not through `devicePixelRatio` alone, and it is
+placed with position first and size second, then checked again after 300 ms
+(log `move layer does not cover the monitor, placing it again`). Before 1.4 a
+move onto a monitor with another scale could rescale the layer and drop
+objects off their real place, more the farther right. The overlay windows are
+no longer created resizable on Windows (only GTK needs that), so they carry no
+resize frame and no resize handles at their edges.
 
 Technique: like the crosshair, the layer is an “on-screen display” window and
 stays above the fullscreen game under KWin. Dragging happens inside the layer,

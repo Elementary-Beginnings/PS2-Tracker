@@ -18,6 +18,28 @@ the upload is extra.
 3. The settings show your Discord ID, the ELME characters linked to your
    account and the upload queue.
 
+### My characters (main and alts)
+
+With a server that offers it, *Settings → Online sync → My characters* lists
+your PS2 characters with their status: **confirmed**, **pending** (an officer
+has not confirmed the link yet) or **rejected**, and which one is the **main**
+character. The main character decides your Discord rank and nickname and is
+the default in the stats.
+
+- *Add character*: asks to link another character by name; it stays pending
+  until an officer confirms it.
+- *Set as main*: only for confirmed characters.
+- *Remove* / *Withdraw*: not for the main character and not for the last
+  confirmed one (the app and the server both refuse it).
+- Sessions are uploaded for confirmed characters only, never for pending ones
+  (the characters also have to be on the *Characters* page to be tracked).
+- A server without this feature answers 404: the section is replaced by a short
+  note and uploads follow the account's characters as before.
+
+Calls (below the API address, with the sign-in's access token):
+`GET /characters`, `POST /characters` `{name}`, `POST /characters/{id}/main`,
+`DELETE /characters/{id}`.
+
 Your Discord account has to be linked to an ELME character first (verification
 in the ELME Discord). Without that the server answers "not linked" and the
 tracker says so.

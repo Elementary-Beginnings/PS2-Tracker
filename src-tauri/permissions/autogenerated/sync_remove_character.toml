@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sync-remove-character"
+description = "Enables the sync_remove_character command without any pre-configured scope."
+commands.allow = ["sync_remove_character"]
+
+[[permission]]
+identifier = "deny-sync-remove-character"
+description = "Denies the sync_remove_character command without any pre-configured scope."
+commands.deny = ["sync_remove_character"]

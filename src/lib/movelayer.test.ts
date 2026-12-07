@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampInto, sameArea, snap, toCss, toPhysical, type Rect } from "./movelayer";
+import { clampInto, cssX, cssY, layerMap, sameArea, snap, toCss, toPhysical, type Rect } from "./movelayer";
 
 /** A real layout: DP-1 5120×1440 at y=1200, below DP-2. */
 const DP1: Rect = { x: 0, y: 1200, w: 5120, h: 1440 };
@@ -19,6 +19,27 @@ describe("move layer coordinates", () => {
         expect(toPhysical(toCss(abs, DP1.y, dpr), DP1.y, dpr)).toBe(abs);
       }
     }
+  });
+
+  it("maps through the real layer window, not devicePixelRatio alone", () => {
+    const mon = { x: 1920, y: 0, width: 2560, height: 1440 };
+    // window as asked, scale 1.25: same as dpr
+    let m = layerMap({ x: 1920, y: 0, width: 2560, height: 1440 }, mon, { w: 2048, h: 1152 }, 1.25);
+    expect([m.kx, m.ky]).toEqual([1.25, 1.25]);
+    expect(cssX(1920 + 2560, m)).toBe(2048);
+    // Windows rescaled the layer (scale change while moving it): 2048×1152
+    // physical with a viewport of 1638.4 CSS px, dpr still reports 1.25
+    m = layerMap({ x: 1920, y: 0, width: 2048, height: 1152 }, mon, { w: 1638.4, h: 921.6 }, 1.25);
+    // the right monitor edge (2560 px in) lies outside the window, mapped
+    // exactly instead of being drawn at a wrong place
+    expect(cssX(1920 + 2048, m)).toBeCloseTo(1638.4, 6);
+    expect(cssY(1152, m)).toBeCloseTo(921.6, 6);
+    // no window known: monitor and viewport
+    m = layerMap(null, mon, { w: 2560, h: 1440 }, 2);
+    expect([m.ox, m.kx]).toEqual([1920, 1]);
+    // no viewport yet: devicePixelRatio
+    m = layerMap(null, mon, { w: 0, h: 0 }, 1.5);
+    expect(m.kx).toBe(1.5);
   });
 
   it("keeps objects on the monitor", () => {

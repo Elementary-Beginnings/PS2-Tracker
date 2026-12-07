@@ -2,13 +2,13 @@
   // Squad/outfit mode: live values of friends or outfit members next to your own.
   // Sounds and crosshair feedback stay with your own active character.
   import { onMount } from "svelte";
-  import { ask } from "@tauri-apps/plugin-dialog";
   import { t } from "../lib/i18n";
   import Icon from "../lib/Icon.svelte";
   import { api, errorText, inTauri, on } from "../lib/api";
-  import type { Config, OutfitMember, SquadRow } from "../lib/types";
+  import type { Config, OutfitMember, SquadEntry, SquadRow } from "../lib/types";
   import ClassIcon from "../lib/ClassIcon.svelte";
-  import { faction, locationLabel, num, pct } from "../lib/format";
+  import { ago, faction, locationLabel, num, pct } from "../lib/format";
+  import { filterEntries, type EntryFilter, type EntrySort } from "../lib/squadManage";
 
   let { config, save, notify, go }: { config: Config; save: (c?: Config) => Promise<void>; notify: (t: string, e?: boolean) => void; go?: (p: "overlay") => void } = $props();
 
@@ -30,13 +30,25 @@
     { character_id: "4", name: "DemoMaxTR", faction_id: 3, own: false, online: false, kills: 0, deaths: 0, revives: 0, kd: 0, kpm: 0, hsr: 0, started_at: null },
   ];
 
+  const now = () => Math.floor(Date.now() / 1000);
+  const DEMO_ENTRIES: SquadEntry[] = [
+    { character_id: "2", name: "DemoMedicTR", faction_id: 3, status: "active", sessions: 12, last_seen: now() - 3600, added_at: now() - 86400 * 40 },
+    { character_id: "3", name: "DemoEngineerTR", faction_id: 3, status: "active", sessions: 4, last_seen: now() - 86400 * 2, added_at: now() - 86400 * 10 },
+    { character_id: "4", name: "DemoMaxTR", faction_id: 3, status: "paused", sessions: 0, last_seen: now() - 86400 * 20, added_at: now() - 86400 * 20 },
+    { character_id: "5", name: "OldFriendNC", faction_id: 2, status: "former", sessions: 7, last_seen: now() - 86400 * 90, added_at: null },
+    { character_id: "6", name: "AnotherOneVS", faction_id: 1, status: "former", sessions: 2, last_seen: now() - 86400 * 200, added_at: null },
+  ];
+  let entries = $state<SquadEntry[]>([]);
+
   async function load() {
     if (!inTauri()) {
       rows = DEMO;
+      entries = DEMO_ENTRIES;
       return;
     }
     try {
       rows = await api.squadRows();
+      entries = await api.squadOverview();
     } catch (e) {
       notify(errorText(e), true);
     }
@@ -44,12 +56,111 @@
   onMount(() => {
     load();
     const timer = setInterval(load, 5000);
-    const un = [on("snapshot", load), on("config-changed", load)];
+    const un = [on("snapshot", load), on("config-changed", load), on("sessions-changed", load)];
     return () => {
       clearInterval(timer);
       un.forEach((p) => p.then((f) => f()));
+      // leaving the page: a removal waiting for undo is carried out now
+      commitPending();
     };
   });
+
+  // ---- managing the list: search, filter, sort, selection, undo
+  let query = $state("");
+  let filter = $state<EntryFilter>("all");
+  let order = $state<EntrySort>("name");
+  let selected = $state<string[]>([]);
+  /** A removal or deletion waiting for its undo time (nothing is changed before). */
+  let pending = $state<{ ids: string[]; deleteData: boolean; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const UNDO_MS = 8000;
+  const hidden = $derived(new Set(pending?.ids ?? []));
+  const shownEntries = $derived(filterEntries(entries, { query, filter, sort: order }).filter((e) => !hidden.has(e.character_id)));
+  const formerIds = $derived(entries.filter((e) => e.status === "former" && !hidden.has(e.character_id)).map((e) => e.character_id));
+  const allShownSelected = $derived(shownEntries.length > 0 && shownEntries.every((e) => selected.includes(e.character_id)));
+
+  function toggleSel(id: string, on: boolean) {
+    selected = on ? [...new Set([...selected, id])] : selected.filter((x) => x !== id);
+  }
+  function toggleAll(on: boolean) {
+    const ids = shownEntries.map((e) => e.character_id);
+    selected = on ? [...new Set([...selected, ...ids])] : selected.filter((x) => !ids.includes(x));
+  }
+
+  async function commitPending() {
+    const p = pending;
+    if (!p) return;
+    clearTimeout(p.timer);
+    pending = null;
+    if (!inTauri()) {
+      // browser preview: same outcome as the backend
+      entries = entries.flatMap((e) =>
+        !p.ids.includes(e.character_id) ? [e] : p.deleteData || e.sessions === 0 ? [] : [{ ...e, status: "former" as const }],
+      );
+      return;
+    }
+    try {
+      const r = await api.squadRemoveMany(p.ids, p.deleteData);
+      notify(t.squad.manage.done(r.removed, r.deleted_sessions));
+    } catch (err) {
+      notify(errorText(err), true);
+    }
+    await load();
+  }
+
+  /** Removes from the list (former players: deletes their sessions) after
+   *  the undo time; a second removal first carries out the waiting one. */
+  async function schedule(ids: string[], deleteData: boolean) {
+    if (ids.length === 0) return;
+    await commitPending();
+    selected = selected.filter((x) => !ids.includes(x));
+    const timer = setTimeout(commitPending, UNDO_MS);
+    pending = { ids, deleteData, timer };
+  }
+  function undo() {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending = null;
+    notify(t.squad.manage.undone);
+  }
+
+  function removeSelected() {
+    const pick = entries.filter((e) => selected.includes(e.character_id));
+    const listed = pick.filter((e) => e.status !== "former").map((e) => e.character_id);
+    const former = pick.filter((e) => e.status === "former").map((e) => e.character_id);
+    // former players are only in the list through their data: deleting it is
+    // the only way to remove them (with undo time)
+    if (listed.length && former.length) {
+      schedule(listed, false).then(() => notify(t.squad.manage.removeFormerHint));
+    } else if (former.length) schedule(former, true);
+    else schedule(listed, false);
+  }
+
+  async function setEnabled(e: SquadEntry, enabled: boolean) {
+    const c = config.squad.find((x) => x.id === e.character_id);
+    if (!c) return;
+    c.enabled = enabled;
+    await save();
+    await load();
+  }
+
+  async function trackAgain(e: SquadEntry) {
+    if (full) {
+      notify(t.squad.manage.full(MAX), true);
+      return;
+    }
+    if (known(e.character_id)) return;
+    config.squad.push({ name: e.name, id: e.character_id, faction_id: e.faction_id ?? undefined, enabled: true, added_at: now() });
+    await save();
+    notify(t.squad.added(e.name));
+    await load();
+  }
+
+  async function setAutoDays(v: number) {
+    const days = Math.max(0, Math.min(3650, Math.round(Number.isFinite(v) ? v : 0)));
+    config.squad_options = { auto_remove_days: days };
+    await save();
+    await load();
+  }
 
   const sorted = $derived(
     [...rows].sort((a, b) => {
@@ -80,7 +191,7 @@
       const c = await api.lookupCharacter(name.trim());
       if (known(c.character_id)) notify(t.squad.duplicate, true);
       else {
-        config.squad.push({ name: c.name, id: c.character_id, faction_id: c.faction_id, enabled: true });
+        config.squad.push({ name: c.name, id: c.character_id, faction_id: c.faction_id, enabled: true, added_at: now() });
         await save();
         name = "";
         notify(t.squad.added(c.name));
@@ -114,21 +225,16 @@
       notify(t.squad.tooMany(MAX), true);
       return;
     }
-    for (const m of list) config.squad.push({ name: m.name, id: m.character_id, faction_id: m.faction_id ?? undefined, enabled: true });
+    for (const m of list) config.squad.push({ name: m.name, id: m.character_id, faction_id: m.faction_id ?? undefined, enabled: true, added_at: now() });
     await save();
     notify(t.squad.addedN(list.length));
     outfit = null;
   }
 
-  async function remove(r: SquadRow) {
-    const del = inTauri() ? await ask(t.squad.deleteAsk(r.name), { title: t.squad.removeTitle, kind: "warning", okLabel: t.squad.deleteData, cancelLabel: t.squad.keepData }) : false;
-    try {
-      const n = await api.squadRemove(r.character_id, del);
-      notify(t.squad.removed(r.name, n));
-      await load();
-    } catch (err) {
-      notify(errorText(err), true);
-    }
+  /** The × in the live table: removes from the list with undo, sessions kept
+   *  (deleting them is done for formerly tracked players below). */
+  function remove(r: SquadRow) {
+    schedule([r.character_id], false);
   }
 
   const COLS: { k: keyof SquadRow; l: string; num?: boolean }[] = [
@@ -172,7 +278,7 @@
         </tr>
       </thead>
       <tbody>
-        {#each sorted as r (r.character_id)}
+        {#each sorted.filter((r) => !hidden.has(r.character_id)) as r (r.character_id)}
           <tr class:own={r.own}>
             <td>
               <span class="fac" style:background={faction(r.faction_id).color}>{faction(r.faction_id).short}</span>
@@ -194,6 +300,82 @@
     </table>
   {/if}
   <p class="hint small">{t.squad.privacy}</p>
+</section>
+
+{#if pending}
+  <div class="undo card" role="status">
+    <span>{pending.deleteData ? t.squad.manage.pendingDelete(pending.ids.length) : t.squad.manage.pendingRemove(pending.ids.length)}</span>
+    <button class="primary" onclick={undo}>{t.squad.manage.undo}</button>
+  </div>
+{/if}
+
+<section class="card grid manage" aria-labelledby="sq-manage">
+  <h3 id="sq-manage">{t.squad.manage.title}</h3>
+  <p class="muted small">{t.squad.manage.intro}</p>
+  <div class="tools">
+    <input type="search" bind:value={query} placeholder={t.squad.manage.search} aria-label={t.squad.manage.search} />
+    <label class="field inline">{t.squad.manage.filter}
+      <select bind:value={filter}>
+        {#each ["all", "active", "paused", "former"] as f (f)}<option value={f}>{t.squad.manage.filters[f]} ({f === "all" ? entries.length - hidden.size : entries.filter((e) => e.status === f && !hidden.has(e.character_id)).length})</option>{/each}
+      </select>
+    </label>
+    <label class="field inline">{t.squad.manage.sort}
+      <select bind:value={order}>
+        {#each ["name", "last", "sessions"] as k (k)}<option value={k}>{t.squad.manage.sorts[k]}</option>{/each}
+      </select>
+    </label>
+    <span class="spacer"></span>
+    <button onclick={removeSelected} disabled={selected.length === 0}>{t.squad.manage.removeSelected(selected.length)}</button>
+    <button onclick={() => schedule(formerIds, true)} disabled={formerIds.length === 0} title={t.squad.manage.removeFormerHint}>{t.squad.manage.removeFormer(formerIds.length)}</button>
+  </div>
+  {#if shownEntries.length === 0}
+    <p class="muted">{entries.length ? t.squad.manage.empty : t.squad.empty}</p>
+  {:else}
+    <table class="squad">
+      <thead>
+        <tr>
+          <th><input type="checkbox" checked={allShownSelected} onchange={(e) => toggleAll(e.currentTarget.checked)} aria-label={t.squad.manage.selectAll} /></th>
+          <th>{t.squad.colName}</th>
+          <th>{t.squad.colStatus}</th>
+          <th class="num">{t.squad.manage.colSessions}</th>
+          <th>{t.squad.manage.colLast}</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each shownEntries as e (e.character_id)}
+          <tr class:former={e.status === "former"}>
+            <td><input type="checkbox" checked={selected.includes(e.character_id)} onchange={(ev) => toggleSel(e.character_id, ev.currentTarget.checked)} aria-label={t.squad.manage.select(e.name)} /></td>
+            <td><span class="fac" style:background={faction(e.faction_id).color}>{faction(e.faction_id).short}</span>{e.name}</td>
+            <td><span class="badge st-{e.status}">{t.squad.manage.status[e.status]}</span></td>
+            <td class="num">{e.sessions}</td>
+            <td>{e.last_seen ? ago(e.last_seen, now()) : t.squad.manage.never}</td>
+            <td class="acts">
+              {#if e.status === "active"}
+                <button class="mini" onclick={() => setEnabled(e, false)} aria-label={t.squad.manage.pauseAria(e.name)}>{t.squad.manage.pause}</button>
+              {:else if e.status === "paused"}
+                <button class="mini" onclick={() => setEnabled(e, true)} aria-label={t.squad.manage.resumeAria(e.name)}>{t.squad.manage.resume}</button>
+              {/if}
+              {#if e.status === "former"}
+                <button class="mini" onclick={() => trackAgain(e)} disabled={full} aria-label={t.squad.manage.trackAgainAria(e.name)}>{t.squad.manage.trackAgain}</button>
+                <button class="mini danger" onclick={() => schedule([e.character_id], true)} aria-label={t.squad.manage.deleteDataAria(e.name, e.sessions)}>{t.squad.manage.deleteData}</button>
+              {:else}
+                <button class="mini" onclick={() => schedule([e.character_id], false)} aria-label={t.squad.manage.removeAria(e.name)}>{t.squad.manage.remove}</button>
+              {/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  <details class="section small">
+    <summary>{t.squad.manage.autoTitle}{(config.squad_options?.auto_remove_days ?? 0) > 0 ? ` · ${config.squad_options?.auto_remove_days} ${t.squad.manage.autoDays}` : ""}</summary>
+    <label class="row auto">{t.squad.manage.autoLabel}
+      <input type="number" min="0" max="3650" step="1" value={config.squad_options?.auto_remove_days ?? 0} onchange={(e) => setAutoDays(Number(e.currentTarget.value))} />
+      {t.squad.manage.autoDays}
+    </label>
+    <p class="muted">{t.squad.manage.autoOff}</p>
+  </details>
 </section>
 
 <div class="grid cols">
@@ -289,6 +471,58 @@
   button.mini {
     padding: 0.1rem 0.45rem;
     font-size: 0.8rem;
+  }
+  button.mini.danger {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+  }
+  .manage {
+    margin-top: var(--s2);
+  }
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s1);
+    align-items: end;
+  }
+  .tools input[type="search"] {
+    min-width: 14rem;
+  }
+  .field.inline {
+    display: inline-flex;
+    gap: 0.4rem;
+    align-items: center;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .acts {
+    display: flex;
+    gap: 0.3rem;
+    justify-content: flex-end;
+  }
+  tr.former td {
+    color: var(--muted);
+  }
+  .badge.st-active {
+    background: color-mix(in srgb, var(--kill) 22%, transparent);
+  }
+  .badge.st-paused {
+    background: color-mix(in srgb, var(--warn) 22%, transparent);
+  }
+  .undo {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    gap: var(--s2);
+    align-items: center;
+    justify-content: space-between;
+    margin-top: var(--s2);
+    border-color: var(--accent);
+  }
+  .auto input {
+    width: 5rem;
   }
   @media (max-width: 900px) {
     .cols {

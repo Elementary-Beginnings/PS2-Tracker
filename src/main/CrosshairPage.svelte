@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, errorText, inTauri } from "../lib/api";
-  import type { Config, CrosshairItem, MonitorInfo } from "../lib/types";
+  import type { Config, CrosshairItem, CrosshairPreview, MonitorInfo } from "../lib/types";
   import { draw, loadImage } from "../lib/crosshair";
   import HotkeyInput from "../lib/HotkeyInput.svelte";
   import GameWindowPicker from "../lib/GameWindowPicker.svelte";
@@ -19,8 +19,15 @@
   let items = $state<CrosshairItem[]>([]);
   let monitors = $state<MonitorInfo[]>([]);
   let preview: HTMLCanvasElement | undefined = $state();
+  let actual: HTMLCanvasElement | undefined = $state();
   const c = $derived(config.crosshair);
   const current = $derived(items.find((i) => i.file === c.file));
+  /** Size range in percent of the reference size (see crosshair.rs). */
+  const SIZE_MIN = 25;
+  const SIZE_MAX = 600;
+  const SIZE_STEP = 5;
+  const sizePct = $derived(Math.round((c.size ?? c.scale) * 100));
+  let shown = $state<CrosshairPreview | null>(null);
 
   const others = (mine: string) =>
     [config.overlay.hotkey_toggle, config.overlay.hotkey_edit, config.overlay.hotkey_finish_move, c.hotkey_toggle, c.hotkey_cycle].filter((h, i, a) => a.indexOf(mine) !== i);
@@ -37,13 +44,38 @@
     load().catch((e) => notify(errorText(e), true));
   });
 
+  // the crosshair as it is drawn at the chosen size (built-ins are drawn
+  // again by the backend), shown at its real pixels and magnified
+  let previewRun = 0;
   $effect(() => {
     const it = current;
-    const opts = { scale: c.scale, opacity: c.opacity, tint: c.tint, zoom: 4 };
-    if (!it || !preview) return;
-    const canvas = preview;
-    loadImage(it.data_url).then((img) => draw(canvas, img, opts, 1));
+    const size = (c.size ?? c.scale) || 1;
+    const look = { opacity: c.opacity, tint: c.tint };
+    if (!it || !preview || !actual) return;
+    const [big, real] = [preview, actual];
+    const run = ++previewRun;
+    const get: Promise<CrosshairPreview> = inTauri()
+      ? api.crosshairPreview(it.file, size)
+      : Promise.resolve({ data_url: it.data_url, width: it.width, height: it.height, scale: Math.max(1, Math.round(size)), builtin: !!it.builtin });
+    const t0 = setTimeout(() => {
+      get
+        .then(async (p) => {
+          if (run !== previewRun) return;
+          shown = p;
+          const img = await loadImage(p.data_url);
+          draw(big, img, { scale: p.scale, ...look, zoom: 4 }, 1);
+          draw(real, img, { scale: p.scale, ...look });
+        })
+        .catch((e) => notify(errorText(e), true));
+    }, 60);
+    return () => clearTimeout(t0);
   });
+
+  function setSize(pct: number, store = true) {
+    const v = Math.min(SIZE_MAX, Math.max(SIZE_MIN, Math.round(pct / SIZE_STEP) * SIZE_STEP));
+    c.size = v / 100;
+    if (store) save();
+  }
 
   async function importPng() {
     const path = await open({ multiple: false, filters: [{ name: "PNG", extensions: ["png"] }] });
@@ -75,7 +107,7 @@
       {#each items as it (it.file)}
         <button class="xh" class:sel={it.file === c.file} onclick={() => pick(it.file)} title={it.file}>
           <img src={it.data_url} alt={it.file} style:width={`${it.width * 3 <= 120 ? it.width * 3 : 120}px`} />
-          <span class="small muted">{it.file.replace(/\.png$/, "")}<br />{t.crosshair.sizeLabel(it.width, it.height)}</span>
+          <span class="small muted">{it.file.replace(/\.png$/, "")}<br />{t.crosshair.sizeLabel(it.width, it.height)}{#if it.builtin} · {t.crosshair.builtin}{/if}</span>
         </button>
       {/each}
     </div>
@@ -84,7 +116,17 @@
       <span class="muted small">{t.crosshair.importHint}</span>
     </div>
     <h3>{t.crosshair.preview}</h3>
-    <div class="pv"><canvas bind:this={preview}></canvas></div>
+    <div class="pvs">
+      <figure class="pv small-pv">
+        <canvas bind:this={actual}></canvas>
+        <figcaption class="small muted">{t.crosshair.previewActual}</figcaption>
+      </figure>
+      <figure class="pv">
+        <canvas bind:this={preview}></canvas>
+        <figcaption class="small muted">{t.crosshair.previewZoom}</figcaption>
+      </figure>
+    </div>
+    {#if shown}<p class="small muted">{t.crosshair.previewPixels(shown.width * shown.scale, shown.height * shown.scale)}</p>{/if}
   </section>
 
   <section class="card grid">
@@ -93,9 +135,40 @@
       <label class="check"><input type="checkbox" bind:checked={c.enabled} onchange={() => save()} /> {t.crosshair.show}</label>
       <button onclick={() => api.crosshairToggle()} disabled={!inTauri()}>{t.crosshair.toggle}</button>
     </div>
-    <label class="field">{t.crosshair.scale(c.scale)}
-      <input type="range" min="1" max="8" step="1" bind:value={c.scale} onchange={() => save()} />
-    </label>
+    <div class="field">
+      <label for="xh-size">{t.crosshair.size}</label>
+      <div class="sizerow">
+        <button type="button" class="mini" onclick={() => setSize(sizePct - SIZE_STEP)} disabled={sizePct <= SIZE_MIN} aria-label={t.crosshair.sizeSmaller}>−</button>
+        <input
+          id="xh-size"
+          type="range"
+          min={SIZE_MIN}
+          max={SIZE_MAX}
+          step={SIZE_STEP}
+          value={sizePct}
+          list="xh-size-marks"
+          oninput={(e) => setSize(Number(e.currentTarget.value), false)}
+          onchange={(e) => setSize(Number(e.currentTarget.value))}
+          aria-valuetext={t.crosshair.sizeValue(sizePct)}
+        />
+        <button type="button" class="mini" onclick={() => setSize(sizePct + SIZE_STEP)} disabled={sizePct >= SIZE_MAX} aria-label={t.crosshair.sizeLarger}>+</button>
+        <input
+          class="pct"
+          type="number"
+          min={SIZE_MIN}
+          max={SIZE_MAX}
+          step={SIZE_STEP}
+          value={sizePct}
+          aria-label={t.crosshair.size}
+          onchange={(e) => setSize(Number(e.currentTarget.value))}
+        /><span class="muted">%</span>
+        <button type="button" class="mini" onclick={() => setSize(100)} disabled={sizePct === 100}>{t.crosshair.sizeReset}</button>
+      </div>
+      <datalist id="xh-size-marks">
+        {#each [25, 50, 75, 100, 150, 200, 300, 400, 600] as m (m)}<option value={m}></option>{/each}
+      </datalist>
+      <span class="small muted">{shown && !shown.builtin ? t.crosshair.sizeCustomHint(shown.scale) : t.crosshair.sizeBuiltinHint}</span>
+    </div>
     <label class="field">{t.crosshair.opacity(Math.round(c.opacity * 100))}
       <input type="range" min="0.1" max="1" step="0.05" bind:value={c.opacity} onchange={() => save()} />
     </label>
@@ -154,12 +227,41 @@
   .xh img {
     image-rendering: pixelated;
   }
+  .pvs {
+    display: grid;
+    grid-template-columns: minmax(120px, 1fr) 2fr;
+    gap: var(--s1);
+  }
   .pv {
     display: grid;
     place-items: center;
+    align-content: center;
+    gap: 0.4rem;
+    margin: 0;
     min-height: 180px;
+    max-height: 420px;
+    overflow: auto;
     border-radius: 8px;
     background: linear-gradient(135deg, #6b7a55, #33424f 50%, #b8c2c9);
+  }
+  .pv figcaption {
+    color: #fff;
+    text-shadow: 0 1px 2px #000;
+  }
+  .sizerow {
+    display: flex;
+    gap: var(--s1);
+    align-items: center;
+  }
+  .sizerow input[type="range"] {
+    flex: 1;
+  }
+  .sizerow .pct {
+    width: 5rem;
+  }
+  button.mini {
+    min-width: 2rem;
+    padding: 0.15rem 0.5rem;
   }
   input[type="number"] {
     width: 6rem;

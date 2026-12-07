@@ -67,6 +67,21 @@ icons are cached and handed to the windows as `data:` URLs, so the CSP stays
 unchanged. Without network (or in the OBS source) the app shows its own CC0
 symbols.
 
+**Weapon pictures** (`weapon_icons.rs`, command `weapon_icon`; *Settings →
+Appearance → Kill symbol*, on by default): for a weapon shown as kill symbol
+the backend asks Census once per run for its `image_id` (`item`, shared rate
+limiter) and downloads `https://census.daybreakgames.com/files/ps2/images/static/<image_id>.png`
+(no service ID) with the same checks as the class icons (PNG, at most 64 KB
+and 256×256), keeps it in the cache folder and hands it to the windows as a
+`data:` URL. The CSP stays unchanged: no image host is allowed in it. Switched
+off, nothing is asked and the own weapon symbol stays.
+
+**Other players in the kill feed** (`census.rs`, `character_details`): the
+batched name lookup (below) also asks for battle rank, ASP level, outfit tag
+and name and the lifetime kills/deaths (`c:resolve=outfit`, `c:join=characters_stat_history`)
+in the same request; the details are kept in memory for the run only (at most
+4000 players), the names are stored as before.
+
 **Name lookup through Census** (`src-tauri/src/engine.rs`, `resolve`,
 `resolve_feed_names`): for kills, deaths and vehicles the app requests the names
 of the characters and weapons involved (bulk request `character` or `item`, at
@@ -182,6 +197,7 @@ The app reads and writes only in its own folders
 | Sessions and name cache (`tracker.sqlite3`), imported voice packs, crosshairs | `$XDG_DATA_HOME/ps2-tracker/` | `~/.var/app/dev.herz.Ps2Tracker/data/ps2-tracker/` | `%APPDATA%\ps2-tracker\` |
 | Log (`ps2-tracker.log`, previous run `.log.1`) | `$XDG_STATE_HOME/ps2-tracker/` | `~/.var/app/dev.herz.Ps2Tracker/.local/state/ps2-tracker/` | `%APPDATA%\ps2-tracker\` |
 | Class icons from Census (cache, can be deleted) | `$XDG_CACHE_HOME/ps2-tracker/class-icons/` | `~/.var/app/dev.herz.Ps2Tracker/cache/ps2-tracker/class-icons/` | `%LOCALAPPDATA%\ps2-tracker\cache\class-icons\` |
+| Weapon pictures from Census (cache, can be deleted) | `$XDG_CACHE_HOME/ps2-tracker/weapon-icons/` | `~/.var/app/dev.herz.Ps2Tracker/cache/ps2-tracker/weapon-icons/` | `%LOCALAPPDATA%\ps2-tracker\cache\weapon-icons\` |
 
 - **Service ID:** your own ID only in `config.toml` (empty = default). The file
   is created with mode **0600** when saving (`config.rs`, `Config::save`:
@@ -363,8 +379,8 @@ Each window may call only the commands listed in `src-tauri/capabilities/*.json`
 
 | Window | Allowed |
 |---|---|
-| `main` | `core:event:default`, `core:window:default`, `core:webview:default` (read-only), dialogs `ask`/`open`/`save` and the app commands the main window calls (not `toast_background`, `crosshair_render_info`, `overlay_content_size` and the commands of the move layer); among them `hotkey_status` (hotkeys that could not be registered, read-only), `discord_default_available` (only whether the build has a default Discord application, never its ID) and the session controls `start_session`, `stop_session`, `resume_session`, `last_session` and `reopen_session` (they take only a character ID, parsed as a number, and work on the app's own database; no file access); the online sync commands `sync_status`, `sync_login`, `sync_cancel_login`, `sync_logout`, `sync_delete_account`, `sync_upload_session` (a session ID), `sync_upload_existing` and `sync_open_privacy` (opens only the privacy page of the configured server). HTTP calls of the online sync run in the Rust backend, the CSP stays unchanged. The other windows cannot start, end or resume sessions. A test (`commands.rs`, `every_command_is_declared_and_allowed`) checks both directions: every command is declared and allowed for a window, and every permission belongs to an existing command |
-| `overlay` | events, `get_snapshot`, `get_config`, `toast_background`, `get_overlay_state`, `overlay_content_size` (reports the size of the content), `class_icons` (cached class icons, read-only) |
+| `main` | `core:event:default`, `core:window:default`, `core:webview:default` (read-only), dialogs `ask`/`open`/`save` and the app commands the main window calls (not `toast_background`, `crosshair_render_info`, `overlay_content_size` and the commands of the move layer); among them `hotkey_status` (hotkeys that could not be registered, read-only), `discord_default_available` (only whether the build has a default Discord application, never its ID) and the session controls `start_session`, `stop_session`, `resume_session`, `last_session` and `reopen_session` (they take only a character ID, parsed as a number, and work on the app's own database; no file access); the online sync commands `sync_status`, `sync_login`, `sync_cancel_login`, `sync_logout`, `sync_delete_account`, `sync_upload_session` (a session ID), `sync_upload_existing`, `sync_open_privacy` (opens only the privacy page of the configured server) and the character management `sync_characters`, `sync_add_character` (a name, letters and digits), `sync_set_main` and `sync_remove_character` (a character ID, parsed as a number); the squad commands `squad_overview` (read-only) and `squad_remove_many` (character IDs; deletes sessions only when asked to, never of own characters); `crosshair_preview` (a library file name and a size, reads only the crosshair library) and `weapon_icon` (an item ID). HTTP calls of the online sync run in the Rust backend, the CSP stays unchanged. The other windows cannot start, end or resume sessions. A test (`commands.rs`, `every_command_is_declared_and_allowed`) checks both directions: every command is declared and allowed for a window, and every permission belongs to an existing command |
+| `overlay` | events, `get_snapshot`, `get_config`, `toast_background`, `get_overlay_state`, `overlay_content_size` (reports the size of the content), `class_icons` (cached class icons, read-only), `weapon_icon` (weapon picture of the kill symbol, read-only) |
 | `popup` | events, `get_config`, `toast_background`, `get_overlay_state`, `overlay_content_size` |
 | `movelayer` | events, `get_config`, `get_snapshot`, `toast_background`, `get_overlay_state` (preview of the objects) and `move_layer_state`/`_set`/`_select`/`_end`/`_reset`/`_monitor` (end of a drag, bar) and `move_layer_activity` (pointer movement only resets the idle timer); positions are limited to the monitor in the backend |
 | `crosshair` | events (among them `crosshair-fx` for the hit feedback: kind, colour/image, duration), `crosshair_render_info` |

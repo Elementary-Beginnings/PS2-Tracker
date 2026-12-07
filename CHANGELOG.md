@@ -5,6 +5,32 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+Planned as 1.4.0 (the version files say 1.4.0 already; `tools/release.sh 1.4.0` dates this section).
+
+### Fixed
+
+- Overlay cut off at the bottom (Linux and Windows): the window took the size of its content only once per settings change, so later changes were missed – class icons arriving from Census, rows filling up (a squad or kill feed row with badge and icon was taller than an empty one), late fonts or another monitor scale. The last squad or weapon row and the lower edge of the card were cut off. The overlay and the pop-up now report every real size change of their content, and feed, squad and weapon rows have a fixed height.
+- Move mode on Windows: the move layer is placed with position first and size second and checked again after 300 ms, and it maps positions through the area its window really has instead of the device pixel ratio alone. A move onto a monitor with another scale could rescale the layer before, so frames were drawn and dropped off their real place, more the farther right.
+- Windows: the overlay windows are no longer created resizable (only GTK on Linux needs it). On Windows that gave them a resize frame and resize handles over the edges of the webview; positions at the screen edge could be off by a few pixels. The window is positioned before and after its size is set, so a scale change between monitors cannot undo the size.
+- Kill feed: teamkills had almost the colour of deaths (orange/brown, in the light theme nearly identical). Teamkills – your own and being killed by your team, which the app tells apart by the team IDs of the event stream – are violet now and have their own symbol and label; *Vehicle lost* is steel blue with a vehicle symbol. All feed colours are theme variables and checked for WCAG AA in both themes and on the overlay card (`tools/contrast.mjs`, `src/lib/contrast.test.ts`).
+- Kill feed of the overlay: every row is one line (short labels *Kill*, *Death*, *Veh. kill*, *Veh. lost*, *TK*; fixed columns); "Vehicle lost" wrapped onto two lines before.
+
+### Added
+
+- Overlay layout: stat tiles each on or off and in any order, the order of the blocks (stats, comparison, kill feed, Squad top 3, weapons), the head line on or off, and the number of kill feed and weapon rows (1–10), with a live preview of the real overlay on the Overlay page. Without a stored layout the overlay looks as before.
+- Kill feed: details of the other player – faction, outfit tag, battle rank and ASP, lifetime K/D with kills and deaths – on the live page (next to the name, in a tooltip and in an expandable row) and the outfit tag in the overlay. They come with the existing batched name lookup (one Census request per second at most, cached for the run).
+- Kill symbol: a small green weapon symbol instead of "✕", or optionally the picture of the weapon used (loaded once per weapon from the Census image server, cached, tinted in the row colour; *Settings → Appearance*, on by default). Deaths show a skull, vehicle rows a vehicle.
+- Squad page: *Manage players* – tracked, paused and formerly tracked players in one list with search, filter, sorting and multiple selection; pause/resume, remove (sessions kept), track again, delete sessions, delete all formerly tracked. Removing waits 8 seconds with *Undo* instead of a confirmation dialog. Optional automatic clean-up after a number of days without activity (off by default; sessions are kept).
+- Online sync: *My characters* – main character and alts with status (confirmed, pending, rejected); add a character (an officer confirms it), set as main, remove or withdraw (not the main or the last confirmed character). Sessions are uploaded only for confirmed characters. Servers without this feature (404) show a short note instead.
+- Colour scheme switch (dark, light, follow system) at the top of the sidebar, in the tray menu (*Colour scheme*) and as buttons in *Settings → Appearance*.
+- Crosshair size from 25 to 600 % in steps of 5 % (slider, −/+, number field, *100 %*), with a preview at real pixels and magnified. Built-in crosshairs are drawn again for every size, so they stay sharp and centred; custom PNGs scale by whole numbers.
+
+### Changed
+
+- Crosshairs: new installations start smaller (75 %). Existing settings keep their look: the old whole-number scale becomes the size (2× = 200 %).
+- Crosshairs with German names got English names: `punkt` → `dot-white`, `kreuz` → `cross-white`, `kreuz-punkt-gruen` → `cross-dot-green`, `kreis` → `circle-white`. The library files and the settings (crosshair and hit feedback) are renamed at the first start.
+- Overlay: weapon names are shortened (the quoted name such as "Butcher", else the model code such as LB00 or MG-A1); the tooltip and the live page keep the full name.
+
 ## [1.3.1] – 2026-12-05
 
 ### Security

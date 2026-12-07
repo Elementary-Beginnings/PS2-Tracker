@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { ago, clock, dateTime, delta, duration, faction, feedLabel, locationLabel, num, pct } from "./format";
+import { ago, clock, dateTime, delta, duration, faction, feedLabel, locationLabel, num, pct, playerKd, playerSummary } from "./format";
+
+describe("player details", () => {
+  const p = { faction_id: 3, battle_rank: 100, prestige: 3, outfit_tag: "ELME", outfit_name: "Elementary Beginnings", kills: 156742, deaths: 137159 };
+  it("summarises outfit, rank and lifetime K/D", () => {
+    expect(playerSummary(p)).toBe("Elementary Beginnings [ELME] · ASP 3 · BR 100 · Lifetime K/D 1.14");
+    expect(playerSummary({ ...p, outfit_tag: "", outfit_name: "", prestige: 0, kills: null })).toBe("No outfit · BR 100 · Lifetime stats not available");
+    expect(playerSummary(null)).toBe("Player details loading …");
+  });
+  it("computes the lifetime K/D", () => {
+    expect(playerKd({ ...p, deaths: 0 })).toBe(156742);
+    expect(playerKd({ ...p, kills: null })).toBeNull();
+    expect(playerKd(undefined)).toBeNull();
+  });
+});
 
 describe("format", () => {
   it("formats relative times", () => {

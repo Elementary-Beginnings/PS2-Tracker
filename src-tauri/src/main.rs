@@ -44,6 +44,17 @@ fn init_state() -> Result<AppState, Box<dyn std::error::Error>> {
     let config = Config::load(&paths.config_file())?;
     if !paths.config_file().exists() {
         config.save(&paths.config_file())?;
+    } else {
+        // write back what the migrations changed (e.g. renamed crosshair
+        // files), so the file matches the library on disk
+        let stored = std::fs::read_to_string(paths.config_file())
+            .ok()
+            .and_then(|t| Config::parse(&t).ok());
+        if stored.as_ref() != Some(&config)
+            && let Err(e) = config.save(&paths.config_file())
+        {
+            tracing::warn!(error = %e, "migrated settings not saved");
+        }
     }
     if let Err(e) = voicepack::install_standard_pack(&paths.voicepacks_dir()) {
         tracing::warn!(error = %e, "default voice pack not installed");
@@ -384,6 +395,7 @@ fn debug_squad_add(app: &tauri::AppHandle, argv: &[String]) -> bool {
         id: Some(id),
         faction_id: None,
         enabled: true,
+        added_at: Some(state::now()),
     });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -538,12 +550,15 @@ fn main() {
             commands::crosshair_import,
             commands::crosshair_render_info,
             commands::crosshair_fx_preview,
+            commands::crosshair_preview,
             commands::import_session,
             commands::session_analysis,
             commands::save_png,
             commands::squad_rows,
             commands::outfit_members,
             commands::squad_remove,
+            commands::squad_overview,
+            commands::squad_remove_many,
             commands::update_status,
             commands::update_check,
             commands::update_install,
@@ -557,6 +572,11 @@ fn main() {
             commands::sync_upload_session,
             commands::sync_upload_existing,
             commands::sync_open_privacy,
+            commands::sync_characters,
+            commands::weapon_icon,
+            commands::sync_add_character,
+            commands::sync_set_main,
+            commands::sync_remove_character,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -604,6 +624,7 @@ fn main() {
             obs::restart(&handle);
             let h = handle.clone();
             tauri::async_runtime::spawn(async move {
+                commands::squad_auto_cleanup(&h).await;
                 engine::sync_characters(&h).await;
                 engine::restart_ess(&h);
                 engine::warm_up(&h).await;

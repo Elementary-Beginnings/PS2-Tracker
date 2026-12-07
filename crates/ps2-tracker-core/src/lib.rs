@@ -68,6 +68,8 @@ pub mod triggers;
 pub mod voice;
 #[cfg(feature = "app")]
 pub mod voicepack;
+#[cfg(feature = "app")]
+pub mod weapon_icons;
 
 pub use achievements::{AchievementEngine, RuleSet, Unlocked};
 #[cfg(feature = "app")]

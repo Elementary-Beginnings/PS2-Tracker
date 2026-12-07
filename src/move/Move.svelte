@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { api, errorText, inTauri, on } from "../lib/api";
   import type { MovedObject, MoveLayerState } from "../lib/types";
-  import { sameArea, snap, toCss, type Rect } from "../lib/movelayer";
+  import { cssX, cssY, layerMap, sameArea, snap, type Rect } from "../lib/movelayer";
   import { demoMoveLayer } from "../lib/demo";
   import { t } from "../lib/i18n";
   import Overlay from "../overlay/Overlay.svelte";
@@ -16,8 +16,12 @@
   type Key = "stats" | "popup";
   const params = new URLSearchParams(location.search);
   const demo = !inTauri() && params.has("demo");
-  const dpr = window.devicePixelRatio || 1;
   let s = $state<MoveLayerState | null>(demo ? demoMoveLayer(params) : null);
+  /** Viewport of the layer page (CSS px); with the real window area it gives
+   *  the mapping to physical pixels (see layerMap). */
+  let vw = $state(window.innerWidth);
+  let vh = $state(window.innerHeight);
+  let dpr = $state(window.devicePixelRatio || 1);
   let grid = $state(false);
   let error = $state("");
   let drag = $state<{ key: Key; x: number; y: number; gx: number[]; gy: number[] } | null>(null);
@@ -40,12 +44,25 @@
       if (drag) deferred = v;
       else s = v;
     });
+    // the window was resized or moved to another scale: new mapping, and the
+    // backend's view of the window area
+    const onResize = () => {
+      vw = window.innerWidth;
+      vh = window.innerHeight;
+      dpr = window.devicePixelRatio || 1;
+      api.moveLayerState().then((v) => {
+        if (v && !drag) s = v;
+      }).catch(() => {});
+    };
+    window.addEventListener("resize", onResize);
     return () => {
       un.then((f) => f());
+      window.removeEventListener("resize", onResize);
     };
   });
 
   const area = $derived<Rect | null>(s ? { x: s.monitor.x, y: s.monitor.y, w: s.monitor.width, h: s.monitor.height } : null);
+  const map = $derived(s ? layerMap(s.window, s.monitor, { w: vw, h: vh }, dpr) : { ox: 0, oy: 0, kx: 1, ky: 1 });
   const objOf = (k: Key): MovedObject | null => (s ? s[k] : null);
   const here = (k: Key) => {
     const o = objOf(k);
@@ -79,10 +96,11 @@
     const [ox, oy] = o.pos;
     drag = { key: k, x: ox, y: oy, gx: [], gy: [] };
     const other = (["stats", "popup"] as Key[]).filter((x) => x !== k && here(x)).map((x) => rectOf(x)!);
+    const m = map;
     const move = (ev: PointerEvent) => {
       if (!area) return;
-      const want = { x: Math.round(ox + (ev.clientX - sx) * dpr), y: Math.round(oy + (ev.clientY - sy) * dpr) };
-      const r = snap(want, { w: o.size[0], h: o.size[1] }, area, other, { threshold: Math.round(12 * dpr), grid: grid ? 10 : 0, enabled: !ev.altKey });
+      const want = { x: Math.round(ox + (ev.clientX - sx) * m.kx), y: Math.round(oy + (ev.clientY - sy) * m.ky) };
+      const r = snap(want, { w: o.size[0], h: o.size[1] }, area, other, { threshold: Math.round(12 * m.kx), grid: grid ? 10 : 0, enabled: !ev.altKey });
       drag = { key: k, x: r.x, y: r.y, gx: r.guidesX, gy: r.guidesY };
     };
     const up = () => {
@@ -126,10 +144,10 @@
           class="obj"
           class:sel={s.selected === k}
           class:dragging={drag?.key === k}
-          style:left={`${toCss(r.x, area.x, dpr)}px`}
-          style:top={`${toCss(r.y, area.y, dpr)}px`}
-          style:width={`${r.w / dpr}px`}
-          style:height={`${r.h / dpr}px`}
+          style:left={`${cssX(r.x, map)}px`}
+          style:top={`${cssY(r.y, map)}px`}
+          style:width={`${r.w / map.kx}px`}
+          style:height={`${r.h / map.ky}px`}
           role="button"
           tabindex="-1"
           aria-label={label(k)}
@@ -148,8 +166,8 @@
       {/if}
     {/each}
     {#if drag}
-      {#each drag.gx as gx (gx)}<div class="guide v" style:left={`${toCss(gx, area.x, dpr)}px`}></div>{/each}
-      {#each drag.gy as gy (gy)}<div class="guide h" style:top={`${toCss(gy, area.y, dpr)}px`}></div>{/each}
+      {#each drag.gx as gx (gx)}<div class="guide v" style:left={`${cssX(gx, map)}px`}></div>{/each}
+      {#each drag.gy as gy (gy)}<div class="guide h" style:top={`${cssY(gy, map)}px`}></div>{/each}
     {/if}
 
     <div class="bar" role="toolbar" aria-label={t.move.title}>

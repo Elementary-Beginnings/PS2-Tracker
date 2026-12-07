@@ -18,7 +18,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::Notify;
 
-use super::api::{Account, ApiError, ErrorClass, SyncApi, Token, classify};
+use super::api::{Account, ApiError, ErrorClass, LinkedCharacter, SyncApi, Token, classify};
 use super::loopback::Loopback;
 use super::persist::QueueCounts;
 use super::queue::{Attempt, apply};
@@ -99,6 +99,12 @@ struct Inner {
     /// No refresh before this time (403 `link_unconfirmed`: the server is
     /// asked again later, the refresh token is kept).
     refresh_paused_until: Option<i64>,
+    /// The member's characters as the server listed them last (`None`: not
+    /// asked yet, or the server has no character management).
+    linked: Option<Vec<LinkedCharacter>>,
+    /// Does the server offer character management? `None` = unknown,
+    /// `Some(false)` = it answered 404 (older server: the page hides it).
+    characters_supported: Option<bool>,
 }
 
 /// Everything the settings page shows.
@@ -120,6 +126,9 @@ pub struct SyncStatus {
     pub last_error: Option<String>,
     pub server_unavailable: bool,
     pub counts: QueueCounts,
+    /// The member's characters (main, alts, pending requests), once loaded.
+    pub characters: Option<Vec<LinkedCharacter>>,
+    pub characters_supported: Option<bool>,
 }
 
 /// Why no access token is available.
@@ -168,11 +177,19 @@ impl SyncWorker {
                 epoch: 0,
                 signouts: Vec::new(),
                 refresh_paused_until: None,
+                linked: None,
+                characters_supported: None,
             }),
             deps,
             refresh_lock: tokio::sync::Mutex::new(()),
             wake: Notify::new(),
         })
+    }
+
+    /// The current settings (tests).
+    #[cfg(test)]
+    fn inner_settings(&self) -> SyncSettings {
+        lock(&self.inner).settings.clone()
     }
 
     /// Loopback ports to try (tests use port 0).
@@ -204,6 +221,8 @@ impl SyncWorker {
                 i.last_error = None;
                 i.server_unavailable = false;
                 i.refresh_paused_until = None;
+                i.linked = None;
+                i.characters_supported = None;
                 i.epoch += 1;
             }
             i.settings = settings;
@@ -235,6 +254,8 @@ impl SyncWorker {
             last_error: i.last_error.clone(),
             server_unavailable: i.server_unavailable,
             counts,
+            characters: i.linked.clone(),
+            characters_supported: i.characters_supported,
         }
     }
 
@@ -243,12 +264,37 @@ impl SyncWorker {
         if !i.own.contains(&character_id) {
             return Err("only sessions of your own characters are uploaded".into());
         }
+        // with the character list of the server: only confirmed characters
+        // (a requested alt waits for the officer)
+        if let Some(list) = &i.linked {
+            return match list.iter().find(|c| c.character_id == character_id) {
+                Some(c) if c.confirmed() => Ok(()),
+                Some(_) => Err("this character is not confirmed by an officer yet".into()),
+                None => Err("this character is not linked to your ELME account".into()),
+            };
+        }
         if let Some(a) = &i.account
             && !a.allows(character_id)
         {
             return Err("this character is not linked to your ELME account".into());
         }
         Ok(())
+    }
+
+    /// Characters whose sessions may be uploaded: the confirmed ones of the
+    /// server's character list, else those of the account.
+    fn uploadable(i: &Inner) -> Option<Vec<u64>> {
+        if let Some(list) = &i.linked {
+            return Some(
+                list.iter()
+                    .filter(|c| c.confirmed())
+                    .map(|c| c.character_id)
+                    .collect(),
+            );
+        }
+        i.account
+            .as_ref()
+            .map(|a| a.characters.iter().map(|c| c.character_id).collect())
     }
 
     /// A session ended: queue it if the sync is on and the character is one
@@ -305,12 +351,12 @@ impl SyncWorker {
             if !i.settings.enabled {
                 return Err("online sync is switched off".into());
             }
-            let Some(a) = &i.account else {
+            if i.account.is_none() {
                 return Err("sign in first".into());
-            };
-            a.characters
-                .iter()
-                .map(|c| c.character_id)
+            }
+            Self::uploadable(&i)
+                .unwrap_or_default()
+                .into_iter()
                 .filter(|c| i.own.contains(c))
                 .collect()
         };
@@ -352,6 +398,7 @@ impl SyncWorker {
             let mut i = lock(&self.inner);
             i.auth = Auth::SignedOut;
             i.account = None;
+            i.linked = None;
             i.last_error = reason;
         }
         self.changed();
@@ -578,6 +625,15 @@ impl SyncWorker {
             Ok(t) => t,
             Err(_) => return 0,
         };
+        // the character list once per run (pending alts must not upload);
+        // an older server without it answers 404 and is not asked again
+        let ask = {
+            let i = lock(&self.inner);
+            i.linked.is_none() && i.characters_supported != Some(false)
+        };
+        if ask && let Err(e) = self.load_characters(now).await {
+            tracing::debug!(error = %e, "character list not loaded");
+        }
         if lock(&self.inner)
             .account
             .as_ref()
@@ -860,6 +916,141 @@ impl SyncWorker {
         Ok(self.status())
     }
 
+    /// One authenticated call with the current access token; after a 401
+    /// the token is refreshed once and the call repeated.
+    async fn call<T, F, Fut>(&self, now: i64, f: F) -> Result<T, CallError>
+    where
+        F: Fn(SyncApi, Token) -> Fut,
+        Fut: std::future::Future<Output = Result<T, ApiError>>,
+    {
+        if !lock(&self.inner).settings.enabled {
+            return Err(CallError::Message("online sync is switched off".into()));
+        }
+        self.restore().await;
+        let (token, api) = match self.access_token(now).await {
+            Ok(t) => t,
+            Err(NoToken::SignedOut) => return Err(CallError::Message("sign in first".into())),
+            Err(NoToken::Failed(e)) => return Err(CallError::Message(e)),
+        };
+        match f(api.clone(), token).await {
+            Err(e) if classify(&e) == ErrorClass::Unauthorized => {
+                self.drop_access();
+                let (token, api) = match self.access_token(now).await {
+                    Ok(t) => t,
+                    Err(NoToken::SignedOut) => {
+                        return Err(CallError::Message("sign in first".into()));
+                    }
+                    Err(NoToken::Failed(e)) => return Err(CallError::Message(e)),
+                };
+                f(api, token).await.map_err(CallError::Api)
+            }
+            r => r.map_err(CallError::Api),
+        }
+    }
+
+    /// Loads the member's characters. `Ok(None)`: the server has no
+    /// character management (404); the settings page hides the section.
+    pub async fn load_characters(&self, now: i64) -> Result<Option<Vec<LinkedCharacter>>, String> {
+        match self
+            .call(now, |api, t| async move { api.characters(&t).await })
+            .await
+        {
+            Ok(l) => {
+                // the list also limits the uploads, even with management off
+                {
+                    let mut i = lock(&self.inner);
+                    i.linked = Some(l.characters.clone());
+                    i.characters_supported = Some(l.management_enabled);
+                }
+                self.changed();
+                Ok(l.management_enabled.then_some(l.characters))
+            }
+            // 404: older server; 503 `characters_disabled`: switched off there
+            Err(CallError::Api(e))
+                if e.status() == Some(404)
+                    || (e.status() == Some(503)
+                        && error_code(&e) == Some("characters_disabled")) =>
+            {
+                {
+                    let mut i = lock(&self.inner);
+                    i.linked = None;
+                    i.characters_supported = Some(false);
+                }
+                self.changed();
+                Ok(None)
+            }
+            Err(e) => Err(e.message()),
+        }
+    }
+
+    /// Asks to link another character by name (pending until an officer
+    /// confirms it), then reloads the list.
+    pub async fn add_character(
+        &self,
+        name: &str,
+        now: i64,
+    ) -> Result<Option<Vec<LinkedCharacter>>, String> {
+        let name = name.trim().to_owned();
+        if name.is_empty() || name.len() > 32 || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("enter a PS2 character name (letters and digits only)".into());
+        }
+        self.call(now, |api, t| {
+            let n = name.clone();
+            async move { api.add_character(&t, &n).await }
+        })
+        .await
+        .map_err(|e| e.message())?;
+        self.load_characters(now).await
+    }
+
+    /// Makes a confirmed character the main one, then reloads the list.
+    pub async fn set_main(
+        &self,
+        character_id: u64,
+        now: i64,
+    ) -> Result<Option<Vec<LinkedCharacter>>, String> {
+        {
+            let i = lock(&self.inner);
+            if let Some(c) = i
+                .linked
+                .as_ref()
+                .and_then(|l| l.iter().find(|c| c.character_id == character_id))
+                && !c.confirmed()
+            {
+                return Err("only a confirmed character can be the main character".into());
+            }
+        }
+        self.call(
+            now,
+            |api, t| async move { api.set_main(&t, character_id).await },
+        )
+        .await
+        .map_err(|e| e.message())?;
+        self.load_characters(now).await
+    }
+
+    /// Unlinks a character (or withdraws a request). The main character and
+    /// the last confirmed one cannot be removed (checked here and on the
+    /// server).
+    pub async fn remove_character(
+        &self,
+        character_id: u64,
+        now: i64,
+    ) -> Result<Option<Vec<LinkedCharacter>>, String> {
+        {
+            let i = lock(&self.inner);
+            if let Some(list) = &i.linked {
+                removable(list, character_id)?;
+            }
+        }
+        self.call(now, |api, t| async move {
+            api.remove_character(&t, character_id).await
+        })
+        .await
+        .map_err(|e| e.message())?;
+        self.load_characters(now).await
+    }
+
     /// Deletes the account and every uploaded session on the server, then
     /// signs out locally and forgets the local sync states.
     pub async fn delete_account(&self, now: i64) -> Result<SyncStatus, String> {
@@ -878,6 +1069,61 @@ impl SyncWorker {
         self.forget_sign_in(None).await?;
         Ok(self.status())
     }
+}
+
+/// Why a character call failed.
+enum CallError {
+    Message(String),
+    Api(ApiError),
+}
+
+impl CallError {
+    /// Text for the settings page: the server's own message where it sent
+    /// one, else a plain explanation of the status.
+    fn message(&self) -> String {
+        match self {
+            CallError::Message(m) => m.clone(),
+            CallError::Api(e) => character_error(e),
+        }
+    }
+}
+
+/// Error of a character call → message for the user.
+pub fn character_error(e: &ApiError) -> String {
+    if let ApiError::Status {
+        message: Some(m), ..
+    } = e
+        && !m.is_empty()
+    {
+        return m.clone();
+    }
+    match (e.status(), error_code(e)) {
+        (Some(404), Some("character_not_found")) => "no PS2 character with that name".into(),
+        (Some(404), _) => "the stats server does not offer character management yet".into(),
+        (Some(409), _) => "that character is already linked or requested".into(),
+        (Some(403), _) => "the stats server does not allow this for your account".into(),
+        (Some(400) | Some(422), _) => "the stats server refused the request".into(),
+        (Some(429), _) => "too many requests – please wait a moment".into(),
+        (Some(503), _) => "online sync is not available on the server right now".into(),
+        _ => e.to_string(),
+    }
+}
+
+/// May this character be removed? Not the main character, and not the last
+/// confirmed one (pure, see the tests).
+pub fn removable(list: &[LinkedCharacter], character_id: u64) -> Result<(), String> {
+    let Some(c) = list.iter().find(|c| c.character_id == character_id) else {
+        return Ok(());
+    };
+    if c.main {
+        return Err(
+            "the main character cannot be removed – make another one the main first".into(),
+        );
+    }
+    if c.confirmed() && list.iter().filter(|x| x.confirmed()).count() <= 1 {
+        return Err("the last confirmed character cannot be removed".into());
+    }
+    Ok(())
 }
 
 enum Judged {
@@ -1000,6 +1246,171 @@ mod tests {
             });
             Ok(())
         })
+    }
+
+    const ALT: u64 = 5428000000000000003;
+
+    fn characters_json() -> serde_json::Value {
+        json!([
+            {"character_id": ME.to_string(), "name": "Me", "faction": 3, "outfit_tag": "ELME", "main": true, "status": "confirmed"},
+            {"character_id": ALT.to_string(), "name": "MyAlt", "faction": "VS", "outfit_tag": null, "main": false, "status": "pending"}
+        ])
+    }
+
+    #[tokio::test]
+    async fn character_management_and_pending_alts() {
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let c2 = calls.clone();
+        let srv = start(Arc::new(move |r: &Request| {
+            c2.lock().unwrap().push(format!("{} {}", r.method, r.path));
+            match (r.method.as_str(), r.path.as_str()) {
+                ("POST", "/auth/refresh") => Response::json(200, auth("acc-1", "ref-1")),
+                ("GET", "/characters") => {
+                    Response::json(200, json!({"characters": characters_json()}))
+                }
+                ("POST", "/characters") => Response::json(201, json!({"status": "pending"})),
+                ("POST", p) if p.ends_with("/main") => Response::json(
+                    409,
+                    json!({"error": "not_confirmed", "message": "MyAlt is not confirmed yet"}),
+                ),
+                ("DELETE", _) => Response::empty(204),
+                ("PUT", _) => Response::json(201, json!({})),
+                _ => Response::empty(404),
+            }
+        }))
+        .await;
+        let r = rig(&srv.base, MemorySecret::default(), no_browser());
+        r.secret.set("ref-0").unwrap();
+        r.worker
+            .configure(r.worker.inner_settings(), HashSet::from([ME, ALT]));
+        let list = r.worker.load_characters(T0).await.unwrap().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            (list[1].faction, list[1].status.as_str()),
+            (Some(1), "pending")
+        );
+        assert!(list[0].main && list[0].confirmed());
+        let st = r.worker.status();
+        assert_eq!(st.characters_supported, Some(true));
+        // a pending alt does not upload, the confirmed main does
+        let alt = ended_session(&r.store, ALT, T0 - 5000);
+        assert!(!r.worker.session_finished(alt, ALT, T0));
+        assert!(
+            r.worker
+                .upload_now(alt, T0)
+                .unwrap_err()
+                .contains("not confirmed")
+        );
+        let me = ended_session(&r.store, ME, T0 - 3000);
+        assert!(r.worker.session_finished(me, ME, T0));
+        // add: name checked first, then sent; the list is reloaded
+        assert!(r.worker.add_character("bad name!", T0).await.is_err());
+        r.worker.add_character("NewAlt", T0).await.unwrap();
+        // the server's message is shown as it is
+        let e = r.worker.set_main(ME, T0).await.unwrap_err();
+        assert_eq!(e, "MyAlt is not confirmed yet");
+        // main and pending: refused locally / sent
+        assert!(
+            r.worker
+                .remove_character(ME, T0)
+                .await
+                .unwrap_err()
+                .contains("main character")
+        );
+        assert!(
+            r.worker
+                .set_main(ALT, T0)
+                .await
+                .unwrap_err()
+                .contains("confirmed")
+        );
+        r.worker.remove_character(ALT, T0).await.unwrap();
+        let c = calls.lock().unwrap().clone();
+        assert!(c.contains(&"POST /characters".to_string()), "{c:?}");
+        assert!(c.contains(&format!("DELETE /characters/{ALT}")), "{c:?}");
+        assert!(!c.contains(&format!("DELETE /characters/{ME}")), "{c:?}");
+    }
+
+    #[tokio::test]
+    async fn older_server_without_character_management() {
+        let srv = start(Arc::new(|r: &Request| {
+            match (r.method.as_str(), r.path.as_str()) {
+                ("POST", "/auth/refresh") => Response::json(200, auth("acc-1", "ref-1")),
+                _ => Response::empty(404),
+            }
+        }))
+        .await;
+        let r = rig(&srv.base, MemorySecret::default(), no_browser());
+        r.secret.set("ref-0").unwrap();
+        assert_eq!(r.worker.load_characters(T0).await.unwrap(), None);
+        let st = r.worker.status();
+        assert_eq!(st.characters_supported, Some(false));
+        assert!(st.characters.is_none());
+        // uploads follow the account's characters as before
+        let me = ended_session(&r.store, ME, T0 - 3000);
+        assert!(r.worker.session_finished(me, ME, T0));
+    }
+
+    #[tokio::test]
+    async fn management_switched_off_on_the_server() {
+        // Playerguide 3.15.0 shape with management_enabled false: the list
+        // still limits uploads, the page shows the note instead of the section
+        let srv = start(Arc::new(|r: &Request| {
+            match (r.method.as_str(), r.path.as_str()) {
+                ("POST", "/auth/refresh") => Response::json(200, auth("acc-1", "ref-1")),
+                ("GET", "/characters") => Response::json(
+                    200,
+                    json!({"management_enabled": false, "characters": characters_json()}),
+                ),
+                _ => Response::empty(404),
+            }
+        }))
+        .await;
+        let r = rig(&srv.base, MemorySecret::default(), no_browser());
+        r.secret.set("ref-0").unwrap();
+        r.worker
+            .configure(r.worker.inner_settings(), HashSet::from([ME, ALT]));
+        assert_eq!(r.worker.load_characters(T0).await.unwrap(), None);
+        assert_eq!(r.worker.status().characters_supported, Some(false));
+        let alt = ended_session(&r.store, ALT, T0 - 5000);
+        assert!(!r.worker.session_finished(alt, ALT, T0));
+        // 503 characters_disabled: same as an older server
+        let srv2 = start(Arc::new(|r: &Request| {
+            match (r.method.as_str(), r.path.as_str()) {
+                ("POST", "/auth/refresh") => Response::json(200, auth("acc-1", "ref-1")),
+                _ => Response::json(
+                    503,
+                    json!({"error": "characters_disabled", "message": "off"}),
+                ),
+            }
+        }))
+        .await;
+        let r2 = rig(&srv2.base, MemorySecret::default(), no_browser());
+        r2.secret.set("ref-0").unwrap();
+        assert_eq!(r2.worker.load_characters(T0).await.unwrap(), None);
+    }
+
+    #[test]
+    fn removal_rules() {
+        let c = |id, main, status: &str| LinkedCharacter {
+            character_id: id,
+            name: String::new(),
+            faction: None,
+            outfit_tag: None,
+            main,
+            status: status.into(),
+        };
+        let list = vec![
+            c(1, true, "confirmed"),
+            c(2, false, "confirmed"),
+            c(3, false, "pending"),
+        ];
+        assert!(removable(&list, 1).is_err());
+        assert!(removable(&list, 2).is_ok());
+        assert!(removable(&list, 3).is_ok());
+        let last = vec![c(2, false, "confirmed"), c(3, false, "rejected")];
+        assert!(removable(&last, 2).is_err());
+        assert!(removable(&last, 3).is_ok());
     }
 
     #[tokio::test]

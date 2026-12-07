@@ -28,7 +28,7 @@
       const src = e.mode === "swap" ? (items.find((i) => i.file === e.file) ?? base) : base;
       if (!cv || !src) continue;
       const opts = {
-        scale: c.scale,
+        scale: Math.max(1, Math.round(c.size ?? c.scale)),
         opacity: e.peak,
         tint: e.mode === "tint" ? e.color : c.tint,
         tintMode: e.mode === "tint" ? ("recolor" as const) : ("multiply" as const),

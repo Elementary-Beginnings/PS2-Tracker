@@ -2,14 +2,26 @@
   import { t } from "../lib/i18n";
   import type { ClassId, FeedRow, Metric, Snapshot } from "../lib/types";
   import ClassIcon from "../lib/ClassIcon.svelte";
+  import FeedIcon from "../lib/FeedIcon.svelte";
   import { playtime } from "../lib/resume";
-  import { clock, dateTime, delta, duration, faction, feedIcon, feedLabel, feedTone, feedWho, num, pct } from "../lib/format";
+  import { clock, dateTime, delta, duration, faction, feedLabel, feedTone, feedWho, num, pct, playerKd, playerSummary } from "../lib/format";
 
-  let { snap, now, primaryKd = "true", showMine = false }: { snap: Snapshot; now: number; primaryKd?: string; showMine?: boolean } = $props();
+  let {
+    snap,
+    now,
+    primaryKd = "true",
+    showMine = false,
+    weaponImages = true,
+  }: { snap: Snapshot; now: number; primaryKd?: string; showMine?: boolean; weaponImages?: boolean } = $props();
   /** Feed rows about another player get the class symbol. */
   const personKinds = new Set(["kill", "death", "teamkill", "teamkilled"]);
   /** Another player is involved (not the environment, not a suicide). */
   const hasOther = (e: FeedRow) => personKinds.has(e.kind) && e.other_label !== "environment" && e.other_label !== "self";
+  /** Another player with a name (vehicle kills too): details can be shown. */
+  const isPlayer = (e: FeedRow) => !!e.other_name && e.other_label !== "self" && e.other_label !== "environment";
+  /** Rows opened for details, by event (time + other player). */
+  let open = $state<Record<string, boolean>>({});
+  const rowKey = (e: FeedRow) => `${e.timestamp}:${e.other_id}:${e.kind}`;
   const cls = $derived(snap.classes ?? { enemy: [], own: [] });
   const known = $derived(cls.enemy.some((r) => r.class));
   const className = (c: ClassId | null) => (c ? t.classes.names[c] : t.classes.unknown);
@@ -181,16 +193,45 @@
     {:else}
       <ul class="feed">
         {#each snap.killfeed as e, i (i)}
+          {@const p = e.other_info}
+          {@const key = rowKey(e)}
           <li class={feedTone(e.kind)}>
-            <span class="ic" aria-hidden="true">{feedIcon[e.kind] ?? "•"}</span>
+            <span class="ic" aria-hidden="true"><FeedIcon kind={e.kind} weaponId={e.weapon_id ?? 0} images={weaponImages} /></span>
             <span class="k">{feedLabel(e.kind)}</span>
-            <span class="who" class:muted={!e.other_name && !e.vehicle_name}
+            <span class="who" class:muted={!e.other_name && !e.vehicle_name} title={isPlayer(e) ? playerSummary(p) : undefined}
               >{#if showMine && hasOther(e)}<ClassIcon cls={e.my_class} title={t.classes.mine} /><span class="sep">›</span>{/if}{#if hasOther(e)}<ClassIcon
                   cls={e.other_class}
                   title={t.classes.enemy}
                 />
-              {/if}{feedWho(e)}</span
+              {/if}{#if p && isPlayer(e)}<span class="pf" style:--fc={faction(p.faction_id).color}>{faction(p.faction_id).short}</span
+                >{#if p.outfit_tag}<span class="otag">[{p.outfit_tag}]</span>{/if}{/if}{feedWho(e)}{#if p && isPlayer(e) && p.battle_rank > 0}<span
+                  class="br">{t.player.rank(p.battle_rank, p.prestige)}</span
+                >{/if}</span
             >
+            {#if isPlayer(e)}
+              <button
+                class="more"
+                aria-expanded={!!open[key]}
+                aria-label={open[key] ? t.player.hideDetails(e.other_name) : t.player.showDetails(e.other_name)}
+                onclick={() => (open[key] = !open[key])}>{open[key] ? "▴" : "▾"}</button
+              >
+            {/if}
+            {#if open[key] && isPlayer(e)}
+              <dl class="pd small">
+                {#if p}
+                  <div><dt>{t.player.details}</dt><dd>{p.outfit_name ? t.player.outfit(p.outfit_name, p.outfit_tag) : t.player.noOutfit}</dd></div>
+                  <div><dt>{faction(p.faction_id).short}</dt><dd>{p.battle_rank > 0 ? t.player.rank(p.battle_rank, p.prestige) : "–"}</dd></div>
+                  <div>
+                    <dt>K/D</dt>
+                    <dd>
+                      {#if playerKd(p) != null}{num(playerKd(p) ?? 0, 2)} · {t.player.kills(num(p.kills ?? 0, 0), num(p.deaths ?? 0, 0))}{:else}{t.player.noStats}{/if}
+                    </dd>
+                  </div>
+                {:else}
+                  <div><dd>{t.player.loading}</dd></div>
+                {/if}
+              </dl>
+            {/if}
             <span class="w muted">{e.weapon_name}{#if e.headshot}<span class="hs" class:taken={feedTone(e.kind) !== "kill"} title={t.session.headshot}> ⌖ {feedTone(e.kind) === "kill" ? t.overlay.hs : t.overlay.hsTaken}</span>{/if}</span>
             <span class="t num muted">{clock(e.timestamp)}</span>
           </li>
@@ -317,8 +358,8 @@
   }
   .feed li {
     display: grid;
-    grid-template-columns: 1.2rem 4.5rem minmax(0, 1fr) auto;
-    grid-template-areas: "ic k who t" "ic k w t";
+    grid-template-columns: 1.7rem 4.5rem minmax(0, 1fr) auto auto;
+    grid-template-areas: "ic k who more t" "ic k w more t" ". . pd pd pd";
     column-gap: var(--s1);
     padding: var(--s1) 0;
     border-bottom: 1px solid var(--line);
@@ -342,6 +383,56 @@
     grid-area: w;
     font-size: 0.85rem;
   }
+  /* other player: faction, outfit tag and rank next to the name */
+  .pf {
+    display: inline-block;
+    margin-right: 0.3em;
+    padding: 0 0.3em;
+    border-radius: 4px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    vertical-align: 0.1em;
+    background: var(--fc);
+    color: #fff;
+  }
+  .otag {
+    margin-right: 0.3em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .br {
+    margin-left: 0.45em;
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .more {
+    grid-area: more;
+    align-self: center;
+    padding: 0 0.4rem;
+    min-height: 1.6rem;
+    font-size: 0.8rem;
+    background: transparent;
+  }
+  .pd {
+    grid-area: pd;
+    display: grid;
+    gap: 2px;
+    margin: 4px 0 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--panel-2, var(--bg-2));
+  }
+  .pd div {
+    display: flex;
+    gap: var(--s1);
+  }
+  .pd dt {
+    min-width: 7rem;
+    color: var(--muted);
+  }
+  .pd dd {
+    margin: 0;
+  }
   .t {
     grid-area: t;
     font-size: 0.8rem;
@@ -353,8 +444,11 @@
   .feed li.death :is(.k, .ic) {
     color: var(--death);
   }
-  .feed li.tk :is(.k, .ic) {
+  .feed li:is(.tk, .tkd) :is(.k, .ic) {
     color: var(--tk);
+  }
+  .feed li.vloss :is(.k, .ic) {
+    color: var(--vloss);
   }
   .hs {
     color: var(--hs);

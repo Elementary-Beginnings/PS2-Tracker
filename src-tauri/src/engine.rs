@@ -341,6 +341,8 @@ pub struct CrosshairFx {
     pub effect: ps2_tracker_core::hitfx::FxEffect,
     /// Swap mode: the replacement PNG as data URL.
     pub data_url: Option<String>,
+    /// Whole-number scale of that PNG (1 for built-ins drawn at their size).
+    pub scale: u32,
 }
 
 /// Hit feedback in the crosshair (kill, headshot, assist …), sent before the
@@ -373,9 +375,13 @@ pub fn send_crosshair_fx(
     kind: ps2_tracker_core::hitfx::FxKind,
     effect: ps2_tracker_core::hitfx::FxEffect,
 ) {
-    let data_url = (effect.mode == "swap")
+    let swap = (effect.mode == "swap")
         .then(|| crate::windows::crosshair_data_url(st, &effect.file))
         .flatten();
+    let (data_url, scale) = match swap {
+        Some((u, s)) => (Some(u), s),
+        None => (None, 1),
+    };
     let _ = app.emit_to(
         crate::windows::CROSSHAIR,
         "crosshair-fx",
@@ -383,6 +389,7 @@ pub fn send_crosshair_fx(
             kind: kind.name(),
             effect,
             data_url,
+            scale,
         },
     );
 }
@@ -702,7 +709,7 @@ pub async fn resolve(app: &AppHandle, items: Vec<u32>, chars: Vec<CharacterId>) 
     let st = state(app);
     let (mi, mc) = {
         let n = st.names();
-        (n.missing_items(items), n.characters_to_fetch(chars, now()))
+        (n.missing_items(items), n.players_to_fetch(chars, now()))
     };
     if mi.is_empty() && mc.is_empty() {
         return;
@@ -735,22 +742,24 @@ pub async fn resolve(app: &AppHandle, items: Vec<u32>, chars: Vec<CharacterId>) 
         }
     }
     if !mc.is_empty() {
-        match census.character_names(&mc).await {
+        // names plus public details (outfit, battle rank, lifetime K/D) in
+        // one batched request; names are stored, details kept for the run
+        match census.character_details(&mc).await {
             Ok(found) => {
                 let ts = now();
                 let entries: Vec<(String, String, Option<i64>)> = found
                     .iter()
-                    .map(|(id, (n, f))| (id.to_string(), n.clone(), Some(i64::from(*f))))
+                    .map(|(id, (n, p))| (id.to_string(), n.clone(), Some(i64::from(p.faction_id))))
                     .collect();
                 let _ = st.store.save_names(
                     "character",
                     entries.iter().map(|(a, b, c)| (a.clone(), b.as_str(), *c)),
                     ts,
                 );
-                st.names().record_characters(&mc, found, ts);
+                st.names().record_players(&mc, found, ts);
                 changed = true;
             }
-            Err(e) => tracing::debug!(error = %e, "character names not loaded"),
+            Err(e) => tracing::debug!(error = %e, "character details not loaded"),
         }
     }
     if changed {

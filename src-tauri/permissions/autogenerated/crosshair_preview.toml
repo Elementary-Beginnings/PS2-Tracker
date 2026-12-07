@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-crosshair-preview"
+description = "Enables the crosshair_preview command without any pre-configured scope."
+commands.allow = ["crosshair_preview"]
+
+[[permission]]
+identifier = "deny-crosshair-preview"
+description = "Denies the crosshair_preview command without any pre-configured scope."
+commands.deny = ["crosshair_preview"]

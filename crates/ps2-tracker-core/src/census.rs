@@ -43,6 +43,74 @@ pub struct CharacterInfo {
     pub prestige_level: u32,
 }
 
+/// Public details of another player (kill feed): from one batched Census
+/// query per second (`character` with outfit and lifetime kills/deaths),
+/// cached for the run.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlayerInfo {
+    pub faction_id: u32,
+    pub battle_rank: u32,
+    /// ASP level (`prestige_level`), 0 = none.
+    pub prestige: u32,
+    /// Outfit tag and name, empty without an outfit.
+    pub outfit_tag: String,
+    pub outfit_name: String,
+    /// Lifetime kills and deaths (`characters_stat_history`), if Census sent them.
+    pub kills: Option<u64>,
+    pub deaths: Option<u64>,
+}
+
+impl PlayerInfo {
+    /// Lifetime K/D (deaths 0 → kills).
+    pub fn kd(&self) -> Option<f64> {
+        let k = self.kills? as f64;
+        let d = self.deaths?;
+        Some(if d == 0 { k } else { k / d as f64 })
+    }
+}
+
+/// Columns and joins of the player details query.
+pub const PLAYER_SHOW: &str = "character_id,name.first,faction_id,battle_rank,prestige_level";
+pub const PLAYER_RESOLVE: &str = "outfit(alias,name)";
+pub const PLAYER_JOIN: &str =
+    "characters_stat_history^list:1^inject_at:stats^show:stat_name'all_time";
+
+/// One row of the player details query: ID, name and details.
+pub fn parse_player(v: &Value) -> Option<(CharacterId, String, PlayerInfo)> {
+    let id = s::<u64>(v, "character_id")?;
+    let name = v.pointer("/name/first")?.as_str()?.to_owned();
+    let text = |p: &str| {
+        v.pointer(p)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let mut info = PlayerInfo {
+        faction_id: s(v, "faction_id").unwrap_or(0),
+        battle_rank: v
+            .pointer("/battle_rank/value")
+            .and_then(Value::as_str)
+            .and_then(|x| x.parse().ok())
+            .unwrap_or(0),
+        prestige: s(v, "prestige_level").unwrap_or(0),
+        outfit_tag: text("/outfit/alias"),
+        outfit_name: text("/outfit/name"),
+        kills: None,
+        deaths: None,
+    };
+    if let Some(Value::Array(stats)) = v.get("stats") {
+        for st in stats {
+            let val = s::<u64>(st, "all_time");
+            match st.get("stat_name").and_then(Value::as_str) {
+                Some("kills") => info.kills = val,
+                Some("deaths") => info.deaths = val,
+                _ => {}
+            }
+        }
+    }
+    Some((id, name, info))
+}
+
 /// Lifetime stats of a character (Census `characters_stat_history`,
 /// headshots from `characters_weapon_stat_by_faction`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -541,6 +609,40 @@ impl CensusClient {
         Ok((oname, members))
     }
 
+    /// Names and public details of characters (kill feed): one request per
+    /// 100 IDs, through the shared rate limiter.
+    pub async fn character_details(
+        &self,
+        ids: &[CharacterId],
+    ) -> Result<HashMap<CharacterId, (String, PlayerInfo)>, CensusError> {
+        let mut out = HashMap::new();
+        for chunk in ids.chunks(100) {
+            let list = chunk
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let rows = self
+                .get(
+                    "character",
+                    &[
+                        ("character_id", list),
+                        ("c:show", PLAYER_SHOW.into()),
+                        ("c:resolve", PLAYER_RESOLVE.into()),
+                        ("c:join", PLAYER_JOIN.into()),
+                        ("c:limit", chunk.len().to_string()),
+                    ],
+                )
+                .await?;
+            for r in rows {
+                if let Some((id, name, info)) = parse_player(&r) {
+                    out.insert(id, (name, info));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub async fn character_names(
         &self,
         ids: &[CharacterId],
@@ -741,7 +843,14 @@ pub struct NameCache {
     /// Characters Census returned nothing for (deleted, or an NPC/environment
     /// ID), with the time of the last attempt. Retried after [`NOT_FOUND_RETRY`].
     pub not_found: HashMap<CharacterId, i64>,
+    /// Public details of other players (kill feed), for this run only (not
+    /// stored: battle rank, outfit and stats change).
+    pub players: HashMap<CharacterId, PlayerInfo>,
 }
+
+/// Most players kept in [`NameCache::players`]; the oldest half is dropped
+/// beyond that (a long session meets many players).
+pub const MAX_PLAYERS: usize = 4000;
 
 /// Seconds before a character Census did not know is asked for again.
 pub const NOT_FOUND_RETRY: i64 = 600;
@@ -818,6 +927,56 @@ impl NameCache {
         });
         v
     }
+    /// Characters without details (and not unknown to Census less than
+    /// [`NOT_FOUND_RETRY`] seconds ago): asked for with names and details.
+    pub fn players_to_fetch(
+        &self,
+        ids: impl IntoIterator<Item = CharacterId>,
+        now: i64,
+    ) -> Vec<CharacterId> {
+        let mut v: Vec<CharacterId> = ids
+            .into_iter()
+            .filter(|i| *i != 0 && !self.players.contains_key(i))
+            .filter(|i| {
+                self.not_found
+                    .get(i)
+                    .is_none_or(|t| now - t >= NOT_FOUND_RETRY)
+            })
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// Records the outcome of a details lookup: names as with
+    /// [`record_characters`](Self::record_characters), plus the details.
+    pub fn record_players(
+        &mut self,
+        requested: &[CharacterId],
+        found: HashMap<CharacterId, (String, PlayerInfo)>,
+        now: i64,
+    ) {
+        if self.players.len() + found.len() > MAX_PLAYERS {
+            // no order is kept; dropping any half is enough to bound memory
+            let drop: Vec<CharacterId> = self
+                .players
+                .keys()
+                .take(self.players.len() / 2)
+                .copied()
+                .collect();
+            for k in drop {
+                self.players.remove(&k);
+            }
+        }
+        let names: HashMap<CharacterId, (String, u32)> = found
+            .iter()
+            .map(|(id, (n, p))| (*id, (n.clone(), p.faction_id)))
+            .collect();
+        self.record_characters(requested, names, now);
+        self.players
+            .extend(found.into_iter().map(|(id, (_, p))| (id, p)));
+    }
+
     /// Records the outcome of a lookup: requested IDs without an answer are
     /// marked as not found, found ones are cached.
     pub fn record_characters(
@@ -834,6 +993,73 @@ impl NameCache {
             }
         }
         self.characters.extend(found);
+    }
+}
+
+#[cfg(test)]
+mod player_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Shape as Census answered on 2026-12-07 for the query of
+    /// `character_details` (values shortened).
+    #[test]
+    fn parses_player_details() {
+        let v = json!({
+            "character_id": "5428082729751436321",
+            "name": { "first": "P3RF3CTION" },
+            "faction_id": "3",
+            "battle_rank": { "percent_to_next": "0", "value": "100" },
+            "prestige_level": "3",
+            "outfit": { "outfit_id": "37513995010205725", "name": "Elementary Beginnings", "alias": "ELME" },
+            "stats": [
+                { "stat_name": "deaths", "all_time": "137159" },
+                { "stat_name": "kills", "all_time": "156742" },
+                { "stat_name": "score", "all_time": "107414215" }
+            ]
+        });
+        let (id, name, p) = parse_player(&v).unwrap();
+        assert_eq!((id, name.as_str()), (5428082729751436321, "P3RF3CTION"));
+        assert_eq!((p.faction_id, p.battle_rank, p.prestige), (3, 100, 3));
+        assert_eq!(
+            (p.outfit_tag.as_str(), p.outfit_name.as_str()),
+            ("ELME", "Elementary Beginnings")
+        );
+        assert_eq!((p.kills, p.deaths), (Some(156742), Some(137159)));
+        assert!((p.kd().unwrap() - 1.1428).abs() < 0.001);
+        // no outfit, no stats
+        let v = json!({ "character_id": "7", "name": { "first": "Lone" }, "faction_id": "1" });
+        let (_, _, p) = parse_player(&v).unwrap();
+        assert!(p.outfit_tag.is_empty() && p.kd().is_none());
+        assert!(parse_player(&json!({ "character_id": "7" })).is_none());
+    }
+
+    #[test]
+    fn player_cache_asks_once_and_stays_bounded() {
+        let mut c = NameCache::default();
+        // known by name from the database, but without details: asked
+        c.characters.insert(5, ("A".into(), 1));
+        assert_eq!(c.players_to_fetch([5, 6, 0, 6], 100), vec![5, 6]);
+        let found = HashMap::from([(
+            5,
+            (
+                "A".into(),
+                PlayerInfo {
+                    faction_id: 1,
+                    ..Default::default()
+                },
+            ),
+        )]);
+        c.record_players(&[5, 6], found, 100);
+        assert!(c.players.contains_key(&5));
+        // 6 unknown to Census: not asked again until the retry time
+        assert_eq!(c.players_to_fetch([5, 6], 200), Vec::<u64>::new());
+        assert_eq!(c.players_to_fetch([6], 100 + NOT_FOUND_RETRY), vec![6]);
+        for i in 0..(MAX_PLAYERS as u64 + 10) {
+            let f = HashMap::from([(1000 + i, ("x".into(), PlayerInfo::default()))]);
+            c.record_players(&[1000 + i], f, 1);
+        }
+        assert!(c.players.len() <= MAX_PLAYERS);
     }
 }
 

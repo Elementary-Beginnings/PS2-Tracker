@@ -7,15 +7,66 @@
 //! visible tray the main window is the only way back into the app, so closing
 //! it quits instead of hiding (see [`visible`] and main.rs).
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::AppHandle;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Wry};
 
 use crate::hotkeys::{self, Action};
 
 static VISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// Colour schemes in the tray (menu id suffix = value of `ui.theme`).
+pub const THEMES: [(&str, &str); 3] = [
+    ("dark", "Dark"),
+    ("light", "Light"),
+    ("system", "Follow system"),
+];
+
+/// The check items of the colour scheme submenu, to keep their ticks in step
+/// with the setting.
+static THEME_ITEMS: OnceLock<Vec<(&'static str, CheckMenuItem<Wry>)>> = OnceLock::new();
+
+/// Menu id of a colour scheme item, and back.
+fn theme_id(theme: &str) -> String {
+    format!("theme:{theme}")
+}
+
+pub fn theme_from_id(id: &str) -> Option<&'static str> {
+    let v = id.strip_prefix("theme:")?;
+    THEMES.iter().find(|(t, _)| *t == v).map(|(t, _)| *t)
+}
+
+/// Ticks the item of the current colour scheme (unknown values: "system").
+pub fn sync_theme(theme: &str) {
+    let current = if THEMES.iter().any(|(t, _)| *t == theme) {
+        theme
+    } else {
+        "system"
+    };
+    if let Some(items) = THEME_ITEMS.get() {
+        for (t, item) in items {
+            let _ = item.set_checked(*t == current);
+        }
+    }
+}
+
+/// Tray: switches the colour scheme, saves it and tells the windows.
+fn set_theme(app: &AppHandle, theme: &str) {
+    let st = crate::engine::state(app);
+    let mut cfg = st.cfg().clone();
+    if cfg.ui.theme != theme {
+        cfg.ui.theme = theme.to_owned();
+        if let Err(e) = cfg.save(&st.paths.config_file()) {
+            tracing::warn!(error = %e, "colour scheme not saved");
+        }
+        *st.config.write().unwrap_or_else(|e| e.into_inner()) = cfg;
+        let _ = app.emit("config-changed", ());
+    }
+    sync_theme(theme);
+}
 
 /// Whether a tray icon was created and the desktop can show it.
 pub fn visible() -> bool {
@@ -88,10 +139,26 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
+    let current = crate::engine::state(app).cfg().ui.theme.clone();
+    let mut items = Vec::new();
+    for (t, label) in THEMES {
+        items.push((
+            t,
+            CheckMenuItem::with_id(app, theme_id(t), label, true, t == current, None::<&str>)?,
+        ));
+    }
+    let theme = Submenu::with_items(
+        app,
+        "Colour scheme",
+        true,
+        &[&items[0].1, &items[1].1, &items[2].1],
+    )?;
+    let _ = THEME_ITEMS.set(items);
+    sync_theme(&current);
     let menu = Menu::with_items(
         app,
         &[
-            &show, &sep, &overlay, &edit, &finish, &xh, &next, &sep2, &quit,
+            &show, &sep, &overlay, &edit, &finish, &xh, &next, &theme, &sep2, &quit,
         ],
     )?;
     let mut b = TrayIconBuilder::with_id("main")
@@ -105,6 +172,11 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
             "finish" => hotkeys::run(app, Action::MoveEnd, "tray"),
             "crosshair" => hotkeys::run(app, Action::ToggleCrosshair, "tray"),
             "next" => hotkeys::run(app, Action::NextCrosshair, "tray"),
+            id if theme_from_id(id).is_some() => {
+                if let Some(t) = theme_from_id(id) {
+                    set_theme(app, t);
+                }
+            }
             "quit" => {
                 crate::engine::shutdown(app);
                 app.exit(0);
@@ -120,6 +192,15 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn theme_menu_ids() {
+        for (t, _) in super::THEMES {
+            assert_eq!(super::theme_from_id(&super::theme_id(t)), Some(t));
+        }
+        assert_eq!(super::theme_from_id("theme:pink"), None);
+        assert_eq!(super::theme_from_id("quit"), None);
+    }
+
     #[test]
     fn gnome_desktops() {
         assert!(super::is_gnome("GNOME"));

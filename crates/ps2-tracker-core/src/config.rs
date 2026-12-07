@@ -46,6 +46,9 @@ pub struct Config {
     /// locally). At most [`MAX_SQUAD`].
     #[serde(default)]
     pub squad: Vec<CharacterSettings>,
+    /// Options of the squad page (automatic clean-up).
+    #[serde(default)]
+    pub squad_options: SquadOptions,
     pub session: SessionSettings,
     /// Discord Rich Presence (off by default, needs the user's own app ID).
     pub discord: crate::presence::DiscordSettings,
@@ -91,6 +94,45 @@ pub struct CharacterSettings {
     pub faction_id: Option<u32>,
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// When the entry was added (Unix seconds); squad only, for the
+    /// automatic clean-up. Entries of older versions get the time of the
+    /// first start with 1.4, so nothing is removed at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<i64>,
+}
+
+/// Squad page options.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SquadOptions {
+    /// Remove squad members without any activity for this many days from the
+    /// tracking list (0 = off, the default). Their stored sessions are kept:
+    /// they show up as formerly tracked players on the squad page.
+    pub auto_remove_days: u32,
+}
+
+/// Squad members to remove automatically: enabled or paused entries whose
+/// last activity (last stored session, else when they were added) is older
+/// than `days`. Entries without any known time are never removed. Pure, see
+/// the tests.
+pub fn squad_to_auto_remove(
+    squad: &[CharacterSettings],
+    last_seen: &std::collections::HashMap<CharacterId, i64>,
+    now: i64,
+    days: u32,
+) -> Vec<CharacterId> {
+    if days == 0 {
+        return Vec::new();
+    }
+    let limit = now - i64::from(days) * 86_400;
+    squad
+        .iter()
+        .filter_map(|c| {
+            let id = c.id?;
+            let last = last_seen.get(&id).copied().max(c.added_at)?;
+            (last < limit).then_some(id)
+        })
+        .collect()
 }
 
 fn yes() -> bool {
@@ -211,7 +253,35 @@ pub struct OverlaySettings {
     pub squad_metric: String,
     /// Minimum kills for the ratio metrics (K/D, KPM), so 1/0 is not first.
     pub squad_min_kills: u32,
+    /// Stat tiles shown, in this order (keys of [`OVERLAY_TILES`]). Empty
+    /// (files of 1.3 and older) = the old set: all, K/D incl. revives only
+    /// with `show_kd_revived`, the first four in the compact layout.
+    pub tiles: Vec<String>,
+    /// Order of the blocks below the head (keys of [`OVERLAY_SECTIONS`]);
+    /// missing keys are appended in the default order.
+    pub sections: Vec<String>,
+    /// Kill feed rows (1–10; 0 = 5, compact 3).
+    pub feed_rows: u32,
+    /// Weapon rows (1–10; 0 = 4).
+    pub weapon_rows: u32,
+    /// Head line with faction, name and session clock.
+    pub show_header: bool,
 }
+
+/// Stat tiles of the overlay (see `src/overlay/Overlay.svelte`).
+pub const OVERLAY_TILES: [&str; 9] = [
+    "kd",
+    "kd_revived",
+    "kpm",
+    "hsr",
+    "streak",
+    "kills",
+    "deaths",
+    "revives",
+    "xph",
+];
+/// Blocks of the overlay below the head, default order.
+pub const OVERLAY_SECTIONS: [&str; 5] = ["stats", "comparison", "killfeed", "squad", "weapons"];
 
 fn legacy_anchor() -> String {
     "top-left".into()
@@ -260,6 +330,11 @@ impl Default for OverlaySettings {
             show_squad: false,
             squad_metric: "kd".into(),
             squad_min_kills: 5,
+            tiles: Vec::new(),
+            sections: Vec::new(),
+            feed_rows: 0,
+            weapon_rows: 0,
+            show_header: true,
         }
     }
 }
@@ -348,8 +423,15 @@ pub struct CrosshairSettings {
     pub enabled: bool,
     /// File name in the crosshair library.
     pub file: String,
-    /// Integer for pixel-exact rendering (1–8).
+    /// Whole-number scale of 1.3 and older (1–8). Kept for older versions
+    /// reading this file; `size` is what counts since 1.4.
     pub scale: u32,
+    /// Size factor (0.25–6, see `crosshair::SIZE_MIN`/`SIZE_MAX`): built-in
+    /// crosshairs are drawn again at this size, custom PNGs scale by the
+    /// nearest whole number. Missing in files of 1.3 and older: taken over
+    /// from `scale` by [`Config::migrate`], so nothing changes for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f32>,
     pub opacity: f32,
     /// Tint "#rrggbb"; empty = original colours.
     pub tint: String,
@@ -373,8 +455,9 @@ impl Default for CrosshairSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            file: "kreuz-punkt-gruen.png".into(),
+            file: "cross-dot-green.png".into(),
             scale: 1,
+            size: Some(crate::crosshair::SIZE_DEFAULT),
             opacity: 1.0,
             tint: String::new(),
             offset_x: 0,
@@ -438,6 +521,9 @@ pub struct UiSettings {
     /// the command line switch `--debug-console`.
     #[serde(default)]
     pub debug_console: bool,
+    /// Kill symbol: the picture of the weapon used (from Census, cached,
+    /// tinted green); off = the app's own weapon symbol only.
+    pub weapon_images: bool,
 }
 
 impl Default for UiSettings {
@@ -453,6 +539,7 @@ impl Default for UiSettings {
             webkit_dmabuf_workaround: true,
             webkit_compositing_workaround: true,
             debug_console: false,
+            weapon_images: true,
         }
     }
 }
@@ -573,6 +660,15 @@ impl Config {
             .hit_feedback
             .validate()
             .map_err(|e| ConfigError::Invalid(format!("hit feedback: {e}")))?;
+        if let Some(s) = self.crosshair.size
+            && !(crate::crosshair::SIZE_MIN..=crate::crosshair::SIZE_MAX).contains(&s)
+        {
+            return Err(ConfigError::Invalid(format!(
+                "crosshair size must be {}-{}",
+                crate::crosshair::SIZE_MIN,
+                crate::crosshair::SIZE_MAX
+            )));
+        }
         if !(1..=8).contains(&self.crosshair.scale) {
             return Err(ConfigError::Invalid("crosshair scale must be 1-8".into()));
         }
@@ -591,6 +687,24 @@ impl Config {
             return Err(ConfigError::Invalid(
                 "crosshair file: file name only".into(),
             ));
+        }
+        let o = &self.overlay;
+        if let Some(k) = o
+            .tiles
+            .iter()
+            .find(|k| !OVERLAY_TILES.contains(&k.as_str()))
+            .or_else(|| {
+                o.sections
+                    .iter()
+                    .find(|k| !OVERLAY_SECTIONS.contains(&k.as_str()))
+            })
+        {
+            return Err(ConfigError::Invalid(format!(
+                "overlay: unknown block \"{k}\""
+            )));
+        }
+        if o.feed_rows > 10 || o.weapon_rows > 10 {
+            return Err(ConfigError::Invalid("overlay: at most 10 rows".into()));
         }
         if !(1..=4).contains(&self.voice.max_concurrent) {
             return Err(ConfigError::Invalid("concurrent sounds must be 1-4".into()));
@@ -623,6 +737,11 @@ impl Config {
             self.overlay.hotkey_edit = "Ctrl+F2".into();
         }
         self.migrate_finish_key(cfg!(windows));
+        self.migrate_crosshair();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        self.stamp_squad(now);
         // Older versions wrote the default "example" into the file. Empty now
         // means "built-in default, otherwise example".
         if self.census.service_id == crate::service_id::EXAMPLE {
@@ -640,6 +759,51 @@ impl Config {
                 "output device migrated to the system default (PipeWire first)"
             );
             self.voice.output_device.clear();
+        }
+    }
+
+    /// Squad entries without `added_at` (older versions) get `now`, so the
+    /// automatic clean-up counts from the first start with 1.4.
+    pub fn stamp_squad(&mut self, now: i64) {
+        for c in &mut self.squad {
+            if c.added_at.is_none() {
+                c.added_at = Some(now);
+            }
+        }
+    }
+
+    /// 1.4: crosshair files with German names got English names (the library
+    /// is renamed on start, see `crosshair::migrate_library`), and the whole-
+    /// number scale became a size factor. A file without `size` keeps exactly
+    /// its old look: size = old scale (new installations start smaller).
+    pub fn migrate_crosshair(&mut self) {
+        let c = &mut self.crosshair;
+        let rename = |f: &mut String| {
+            if let Some(new) = crate::crosshair::renamed(f) {
+                tracing::info!(old = %f, new, "crosshair file name migrated");
+                *f = new.into();
+            }
+        };
+        rename(&mut c.file);
+        let h = &mut c.hit_feedback;
+        for e in [
+            &mut h.kill,
+            &mut h.headshot,
+            &mut h.assist,
+            &mut h.vehicle_kill,
+            &mut h.vehicle_damage,
+        ] {
+            rename(&mut e.file);
+        }
+        match c.size {
+            None => {
+                c.size = Some(c.scale.clamp(1, 8) as f32);
+                tracing::info!(
+                    scale = c.scale,
+                    "crosshair size taken over from the old scale"
+                );
+            }
+            Some(s) => c.size = Some(crate::crosshair::clamp_size(s)),
         }
     }
 
@@ -791,6 +955,92 @@ mod tests {
     }
 
     #[test]
+    fn squad_auto_remove_only_counts_known_activity() {
+        let day = 86_400;
+        let now = 100 * day;
+        let entry = |id, added| CharacterSettings {
+            name: format!("c{id}"),
+            id: Some(id),
+            faction_id: None,
+            enabled: true,
+            added_at: added,
+        };
+        let squad = vec![
+            entry(1, Some(now - 40 * day)), // added long ago, no session
+            entry(2, Some(now - 40 * day)), // added long ago, recent session
+            entry(3, None),                 // no time at all: kept
+            entry(4, Some(now - 2 * day)),  // added recently
+        ];
+        let seen = std::collections::HashMap::from([(2, now - day)]);
+        assert_eq!(squad_to_auto_remove(&squad, &seen, now, 30), vec![1]);
+        assert!(squad_to_auto_remove(&squad, &seen, now, 0).is_empty());
+        // stamping gives old entries a start time instead of removing them
+        let mut c = Config {
+            squad: squad.clone(),
+            ..Config::default()
+        };
+        c.stamp_squad(now);
+        assert_eq!(c.squad[2].added_at, Some(now));
+        assert_eq!(c.squad[0].added_at, Some(now - 40 * day));
+        assert!(squad_to_auto_remove(&c.squad, &seen, now, 30) == vec![1]);
+        // defaults: off; old files without the section parse
+        assert_eq!(Config::default().squad_options.auto_remove_days, 0);
+        let p = Config::parse("[[squad]]\nname = \"X\"\nid = \"5\"\n").unwrap();
+        assert_eq!(p.squad[0].added_at, None);
+    }
+
+    #[test]
+    fn overlay_layout_options() {
+        // old files: empty lists, header on
+        let c = Config::parse("[overlay]\ncompact = true\n").unwrap();
+        assert!(c.overlay.tiles.is_empty() && c.overlay.sections.is_empty());
+        assert!(c.overlay.show_header);
+        assert_eq!((c.overlay.feed_rows, c.overlay.weapon_rows), (0, 0));
+        let mut c = Config::default();
+        c.overlay.tiles = vec!["kpm".into(), "kd".into()];
+        c.overlay.sections = vec!["weapons".into(), "stats".into()];
+        c.overlay.feed_rows = 8;
+        assert!(c.validate().is_ok());
+        c.overlay.tiles.push("bogus".into());
+        assert!(c.validate().is_err());
+        c.overlay.tiles.pop();
+        c.overlay.weapon_rows = 11;
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn crosshair_migration_keeps_the_old_look() {
+        // a 1.3 file: German file names, whole-number scale, no size
+        let mut c = Config::parse(
+            "[crosshair]\nfile = \"kreuz-punkt-gruen.png\"\nscale = 3\n\n[crosshair.hit_feedback.headshot]\nmode = \"swap\"\nfile = \"punkt.png\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.crosshair.size, None);
+        c.migrate();
+        assert_eq!(c.crosshair.file, "cross-dot-green.png");
+        assert_eq!(c.crosshair.hit_feedback.headshot.file, "dot-white.png");
+        assert_eq!(c.crosshair.size, Some(3.0));
+        // a custom file keeps its name; a stored size is kept (clamped)
+        let mut c = Config::parse("[crosshair]\nfile = \"mine.png\"\nsize = 1.35\n").unwrap();
+        c.migrate();
+        assert_eq!(
+            (c.crosshair.file.as_str(), c.crosshair.size),
+            ("mine.png", Some(1.35))
+        );
+        // new installations start smaller
+        let d = Config::default();
+        assert_eq!(d.crosshair.size, Some(crate::crosshair::SIZE_DEFAULT));
+        assert_eq!(d.crosshair.file, "cross-dot-green.png");
+        // out of range is refused when saving
+        let mut bad = Config::default();
+        bad.crosshair.size = Some(20.0);
+        assert!(bad.validate().is_err());
+        // round trip keeps the size
+        let t = toml::to_string_pretty(&d).unwrap();
+        assert_eq!(Config::parse(&t).unwrap().crosshair.size, d.crosshair.size);
+    }
+
+    #[test]
     fn crosshair_file_is_a_plain_name_on_every_platform() {
         for bad in [
             "a/b.png",
@@ -874,6 +1124,7 @@ enabled = false
             id: Some(5428000000000000042),
             faction_id: Some(3),
             enabled: true,
+            added_at: None,
         };
         let j = serde_json::to_string(&c).unwrap();
         assert!(j.contains("\"id\":\"5428000000000000042\""), "{j}");
@@ -932,6 +1183,7 @@ enabled = false
             id: Some(1),
             faction_id: Some(2),
             enabled: true,
+            added_at: None,
         });
         c.save(&p).unwrap();
         let back = Config::load(&p).unwrap();

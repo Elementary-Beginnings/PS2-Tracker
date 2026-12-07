@@ -30,7 +30,22 @@ const v = (css: string, name: string, i = 0): string => {
   return x;
 };
 
-const FEED = ["kill", "death", "tk", "hs", "hs-taken"];
+const FEED = ["kill", "death", "tk", "vloss", "hs", "hs-taken"];
+
+/** Hue in degrees (HSL). */
+const hue = (hex: string): number => {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((x) => x / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  if (d === 0) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+};
+const hueGap = (a: string, b: string): number => {
+  const d = Math.abs(hue(a) - hue(b));
+  return Math.min(d, 360 - d);
+};
 
 describe("kill-feed colours", () => {
   it("reach 4.5:1 on the panel in dark and light theme", () => {
@@ -60,5 +75,13 @@ describe("kill-feed colours", () => {
       [taken, death],
     ];
     for (const [a, b] of pairs) expect(a).not.toBe(b);
+  });
+  it("death, teamkill and vehicle lost differ clearly in hue, in both themes", () => {
+    for (const i of [0, 1]) {
+      const [death, tk, vloss] = [v(css, "death", i), v(css, "tk", i), v(css, "vloss", i)];
+      expect(hueGap(death, tk), `death/tk theme ${i}`).toBeGreaterThanOrEqual(60);
+      expect(hueGap(death, vloss), `death/vloss theme ${i}`).toBeGreaterThanOrEqual(60);
+      expect(hueGap(tk, vloss), `tk/vloss theme ${i}`).toBeGreaterThanOrEqual(40);
+    }
   });
 });

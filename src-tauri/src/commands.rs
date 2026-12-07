@@ -1,5 +1,6 @@
 //! Tauri commands for the UI. Errors are returned to the frontend as text.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -92,6 +93,12 @@ pub async fn apply_config(app: &AppHandle, config: Config) -> R<()> {
     }
     if old.online_sync != config.online_sync || old.characters != config.characters {
         crate::sync::configure(&st);
+    }
+    if old.ui.theme != config.ui.theme {
+        crate::tray::sync_theme(&config.ui.theme);
+    }
+    if old.squad_options != config.squad_options {
+        squad_auto_cleanup(&app).await;
     }
     hotkeys::register(&app);
     windows::apply_overlay(&app, "config saved").map_err(e)?;
@@ -372,6 +379,175 @@ pub async fn squad_remove(
     }
     tracing::info!(deleted_sessions = n, "squad member removed");
     Ok(n)
+}
+
+/// One player on the squad page: tracked now ("active"), tracking paused
+/// ("paused") or formerly tracked ("former": no longer in the list, stored
+/// sessions kept).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct SquadEntry {
+    character_id: String,
+    name: String,
+    faction_id: Option<u32>,
+    status: &'static str,
+    sessions: u32,
+    /// Last activity (Unix seconds): last stored session, else when added.
+    last_seen: Option<i64>,
+    added_at: Option<i64>,
+}
+
+/// Pure: the entries of the squad page from the settings and the stored
+/// sessions. Own characters are never listed as former.
+pub fn squad_entries(
+    cfg: &Config,
+    summaries: &[ps2_tracker_core::store::CharacterSummary],
+) -> Vec<SquadEntry> {
+    let own: std::collections::HashSet<CharacterId> =
+        cfg.characters.iter().filter_map(|c| c.id).collect();
+    let by_id: HashMap<&str, &ps2_tracker_core::store::CharacterSummary> = summaries
+        .iter()
+        .map(|s| (s.character_id.as_str(), s))
+        .collect();
+    let mut out: Vec<SquadEntry> = cfg
+        .squad
+        .iter()
+        .filter_map(|c| {
+            let id = c.id?;
+            let key = id.to_string();
+            let sum = by_id.get(key.as_str());
+            Some(SquadEntry {
+                name: c.name.clone(),
+                faction_id: c.faction_id.or(sum.and_then(|s| s.faction_id)),
+                status: if c.enabled { "active" } else { "paused" },
+                sessions: sum.map_or(0, |s| s.sessions),
+                last_seen: sum.map(|s| s.last_seen).or(c.added_at),
+                added_at: c.added_at,
+                character_id: key,
+            })
+        })
+        .collect();
+    let listed: std::collections::HashSet<String> =
+        out.iter().map(|e| e.character_id.clone()).collect();
+    for s in summaries {
+        let Ok(id) = s.character_id.parse::<CharacterId>() else {
+            continue;
+        };
+        if own.contains(&id) || listed.contains(&s.character_id) {
+            continue;
+        }
+        out.push(SquadEntry {
+            character_id: s.character_id.clone(),
+            name: s.name.clone(),
+            faction_id: s.faction_id,
+            status: "former",
+            sessions: s.sessions,
+            last_seen: Some(s.last_seen),
+            added_at: None,
+        });
+    }
+    out.sort_by_key(|a| a.name.to_lowercase());
+    out
+}
+
+/// Squad page: tracked, paused and formerly tracked players.
+#[tauri::command]
+pub fn squad_overview(st: S<'_>) -> R<Vec<SquadEntry>> {
+    let summaries = st.store.character_summaries().map_err(e)?;
+    Ok(squad_entries(&st.cfg(), &summaries))
+}
+
+#[derive(Serialize)]
+pub struct SquadRemoved {
+    removed: usize,
+    deleted_sessions: usize,
+}
+
+/// Removes several players from the tracking list at once (the page waits a
+/// few seconds with an undo before it calls this). Stored sessions are only
+/// deleted with `delete_data` (formerly tracked players: their data is all
+/// that is left of them). Own characters are never touched.
+#[tauri::command]
+pub async fn squad_remove_many(
+    app: AppHandle,
+    st: S<'_>,
+    character_ids: Vec<String>,
+    delete_data: bool,
+) -> R<SquadRemoved> {
+    let ids: Vec<CharacterId> = character_ids
+        .iter()
+        .map(|i| parse_id(i))
+        .collect::<R<_>>()?;
+    let mut cfg = st.cfg().clone();
+    let own: std::collections::HashSet<CharacterId> =
+        cfg.characters.iter().filter_map(|c| c.id).collect();
+    let before = cfg.squad.len();
+    cfg.squad
+        .retain(|c| !c.id.is_some_and(|i| ids.contains(&i)));
+    let removed = before - cfg.squad.len();
+    if removed > 0 {
+        cfg.save(&st.paths.config_file()).map_err(e)?;
+        *st.config.write().unwrap_or_else(|x| x.into_inner()) = cfg;
+        engine::sync_characters(&app).await;
+        engine::update_ess_characters(&app);
+        let _ = app.emit("config-changed", ());
+    }
+    let mut deleted = 0;
+    if delete_data {
+        for id in ids.iter().filter(|i| !own.contains(i)) {
+            deleted += st.store.delete_sessions_of(&id.to_string()).map_err(e)?;
+        }
+    }
+    if deleted > 0 {
+        let _ = app.emit("sessions-changed", ());
+    }
+    tracing::info!(removed, deleted_sessions = deleted, "squad members removed");
+    Ok(SquadRemoved {
+        removed,
+        deleted_sessions: deleted,
+    })
+}
+
+/// Automatic clean-up (Squad → Options, off by default): removes squad
+/// members without activity for the set number of days from the tracking
+/// list. Their sessions stay (they become "formerly tracked"). Runs at start
+/// and when the option changes.
+pub async fn squad_auto_cleanup(app: &AppHandle) {
+    let st = engine::state(app);
+    let cfg = st.cfg().clone();
+    let days = cfg.squad_options.auto_remove_days;
+    if days == 0 || cfg.squad.is_empty() {
+        return;
+    }
+    let seen: HashMap<CharacterId, i64> = match st.store.character_summaries() {
+        Ok(v) => v
+            .into_iter()
+            .filter_map(|s| Some((s.character_id.parse().ok()?, s.last_seen)))
+            .collect(),
+        Err(err) => {
+            tracing::warn!(error = %err, "squad clean-up skipped: sessions not readable");
+            return;
+        }
+    };
+    let gone = ps2_tracker_core::config::squad_to_auto_remove(&cfg.squad, &seen, now(), days);
+    if gone.is_empty() {
+        return;
+    }
+    let mut cfg = cfg;
+    cfg.squad
+        .retain(|c| !c.id.is_some_and(|i| gone.contains(&i)));
+    if let Err(err) = cfg.save(&st.paths.config_file()) {
+        tracing::warn!(error = %err, "squad clean-up not saved");
+        return;
+    }
+    *st.config.write().unwrap_or_else(|x| x.into_inner()) = cfg;
+    tracing::info!(
+        removed = gone.len(),
+        days,
+        "squad members without activity removed from the list (sessions kept)"
+    );
+    engine::sync_characters(app).await;
+    engine::update_ess_characters(app);
+    let _ = app.emit("config-changed", ());
 }
 
 #[tauri::command]
@@ -1299,6 +1475,8 @@ pub struct CrosshairItem {
     width: u32,
     height: u32,
     data_url: String,
+    /// One of the built-in crosshairs (drawn sharp at every size).
+    builtin: bool,
 }
 
 #[tauri::command]
@@ -1309,17 +1487,44 @@ pub fn crosshair_list(st: S<'_>) -> Vec<CrosshairItem> {
         .filter_map(|p| {
             let bytes = std::fs::read(&p).ok()?;
             let (width, height) = crosshair::inspect(&bytes).ok()?;
+            let file = p.file_name()?.to_string_lossy().into_owned();
+            let builtin = crosshair::render(&file, &bytes, 1.0).is_ok_and(|r| r.builtin);
             Some(CrosshairItem {
-                file: p.file_name()?.to_string_lossy().into_owned(),
+                file,
                 width,
                 height,
                 data_url: format!(
                     "data:image/png;base64,{}",
                     base64::engine::general_purpose::STANDARD.encode(&bytes)
                 ),
+                builtin,
             })
         })
         .collect()
+}
+
+#[derive(Serialize)]
+pub struct CrosshairPreview {
+    data_url: String,
+    width: u32,
+    height: u32,
+    /// Whole-number scale applied when drawing (1 for built-ins).
+    scale: u32,
+    builtin: bool,
+}
+
+/// A library crosshair as it is drawn at `size` (settings preview). Reads only
+/// files of the crosshair library (plain file names).
+#[tauri::command]
+pub fn crosshair_preview(st: S<'_>, file: String, size: f32) -> R<CrosshairPreview> {
+    let r = windows::render_library_file(&st, &file, size).ok_or("crosshair not found")?;
+    Ok(CrosshairPreview {
+        data_url: windows::png_data_url(&r.png),
+        width: r.width,
+        height: r.height,
+        scale: r.scale,
+        builtin: r.builtin,
+    })
 }
 
 #[tauri::command]
@@ -1454,6 +1659,99 @@ pub async fn sync_delete_account(st: S<'_>) -> R<SyncStatus> {
     worker.delete_account(now()).await
 }
 
+/// Picture of a weapon for the kill symbol as data URL (`None`: no picture,
+/// switched off, or Census not reachable – the UI keeps its own symbol).
+/// Each weapon is looked up once per run (results, also failures, are kept
+/// in memory); the pictures are cached on disk (see `weapon_icons`). The
+/// windows ask only for weapons they show, one at a time.
+#[tauri::command]
+pub async fn weapon_icon(st: S<'_>, item_id: u32) -> R<Option<String>> {
+    use base64::Engine as _;
+    use ps2_tracker_core::weapon_icons as icons;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<u32, Option<String>>>> = OnceLock::new();
+    static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    if item_id == 0 || !st.cfg().ui.weapon_images {
+        return Ok(None);
+    }
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(v) = lock(cache).get(&item_id) {
+        return Ok(v.clone());
+    }
+    // one lookup at a time: the same weapon asked twice waits for the first
+    let _permit = GATE
+        .get_or_init(|| tokio::sync::Semaphore::new(1))
+        .acquire()
+        .await
+        .map_err(e)?;
+    if let Some(v) = lock(cache).get(&item_id) {
+        return Ok(v.clone());
+    }
+    let Some(dir) = icons::cache_dir() else {
+        return Ok(None);
+    };
+    let census = st.census();
+    let url = match icons::load(&census, &dir, item_id).await {
+        Ok(b) => b.map(|b| {
+            format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(b)
+            )
+        }),
+        Err(err) => {
+            tracing::debug!(item_id, error = %err, "weapon picture not loaded");
+            None
+        }
+    };
+    lock(cache).insert(item_id, url.clone());
+    Ok(url)
+}
+
+/// The member's PS2 characters on the stats server (main, alts, pending
+/// requests). `None`: the server has no character management yet (the
+/// settings page hides the section).
+#[tauri::command]
+pub async fn sync_characters(
+    st: S<'_>,
+) -> R<Option<Vec<ps2_tracker_core::online_sync::api::LinkedCharacter>>> {
+    let worker = st.sync.clone();
+    worker.load_characters(now()).await
+}
+
+/// Asks to link another character by name (an officer confirms it).
+#[tauri::command]
+pub async fn sync_add_character(
+    st: S<'_>,
+    name: String,
+) -> R<Option<Vec<ps2_tracker_core::online_sync::api::LinkedCharacter>>> {
+    let worker = st.sync.clone();
+    worker.add_character(&name, now()).await
+}
+
+/// Makes a confirmed character the main character (Discord rank and
+/// nickname, default in the stats).
+#[tauri::command]
+pub async fn sync_set_main(
+    st: S<'_>,
+    character_id: String,
+) -> R<Option<Vec<ps2_tracker_core::online_sync::api::LinkedCharacter>>> {
+    let id = parse_id(&character_id)?;
+    let worker = st.sync.clone();
+    worker.set_main(id, now()).await
+}
+
+/// Unlinks a character or withdraws a request (not the main or the last
+/// confirmed character).
+#[tauri::command]
+pub async fn sync_remove_character(
+    st: S<'_>,
+    character_id: String,
+) -> R<Option<Vec<ps2_tracker_core::online_sync::api::LinkedCharacter>>> {
+    let id = parse_id(&character_id)?;
+    let worker = st.sync.clone();
+    worker.remove_character(id, now()).await
+}
+
 /// "Upload now" / "Retry" for one session of an own character.
 #[tauri::command]
 pub fn sync_upload_session(st: S<'_>, id: i64) -> R<()> {
@@ -1482,6 +1780,50 @@ pub fn sync_open_privacy(st: S<'_>) -> R<()> {
 mod capability_tests {
     /// Every command in the invoke handler must be declared in build.rs and be
     /// allowed for at least one window – otherwise Tauri refuses it at runtime.
+    #[test]
+    fn squad_page_lists_active_paused_and_former() {
+        use ps2_tracker_core::config::CharacterSettings;
+        use ps2_tracker_core::store::CharacterSummary;
+        let entry = |id: u64, name: &str, enabled| CharacterSettings {
+            name: name.into(),
+            id: Some(id),
+            faction_id: None,
+            enabled,
+            added_at: Some(50),
+        };
+        let mut cfg = ps2_tracker_core::Config::default();
+        cfg.characters.push(entry(1, "Me", true));
+        cfg.squad = vec![entry(2, "bravo", true), entry(3, "Alpha", false)];
+        let sum = |id: &str, name: &str, sessions, last| CharacterSummary {
+            character_id: id.into(),
+            name: name.into(),
+            sessions,
+            last_seen: last,
+            faction_id: Some(3),
+        };
+        let summaries = vec![
+            sum("1", "Me", 9, 900),
+            sum("2", "bravo", 2, 200),
+            sum("4", "charlie", 1, 100),
+        ];
+        let v = super::squad_entries(&cfg, &summaries);
+        let got: Vec<(&str, &str, u32, Option<i64>)> = v
+            .iter()
+            .map(|e| (e.name.as_str(), e.status, e.sessions, e.last_seen))
+            .collect();
+        // sorted by name (case-insensitive); own character never "former";
+        // no session yet: last activity = when added
+        assert_eq!(
+            got,
+            vec![
+                ("Alpha", "paused", 0, Some(50)),
+                ("bravo", "active", 2, Some(200)),
+                ("charlie", "former", 1, Some(100)),
+            ]
+        );
+        assert_eq!(v[1].faction_id, Some(3));
+    }
+
     #[test]
     fn every_command_is_declared_and_allowed() {
         let main_rs = include_str!("main.rs");

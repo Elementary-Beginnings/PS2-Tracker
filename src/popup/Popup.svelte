@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { watchContentSize } from "../lib/contentSize";
+  import { onMount } from "svelte";
   import { api, inTauri, on } from "../lib/api";
   import type { OverlaySettings, PackBackground, Toast } from "../lib/types";
   import { t } from "../lib/i18n";
@@ -114,14 +115,12 @@
   const scale = $derived(Math.max(1, Math.round(o.popup_scale ?? 1)));
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
 
-  // the content size depends on the image and the settings only
+  // the content size depends on the image and the settings only (the text
+  // sits on top); reported on every real change, see contentSize.ts
   $effect(() => {
-    void [useImage, scale, bg, o.popup_style, factor];
     if (!inTauri() || preview || !root || !ready) return;
-    tick().then(() => {
-      if (!root) return;
-      const r = root.getBoundingClientRect();
-      api.overlayContentSize("popup", Math.ceil(r.width * dpr), Math.ceil(r.height * dpr)).catch(() => {});
+    return watchContentSize(root, (w, h) => {
+      api.overlayContentSize("popup", w, h).catch(() => {});
     });
   });
 

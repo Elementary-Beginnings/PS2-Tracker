@@ -40,9 +40,12 @@ async function fx(p: CrosshairFx) {
   const run = ++fxRun;
   const e = p.effect;
   const base = await loadImage(r.data_url);
-  const fxImg = e.mode === "swap" && p.data_url ? await loadImage(p.data_url) : base;
+  const swapped = e.mode === "swap" && !!p.data_url;
+  const fxImg = swapped ? await loadImage(p.data_url!) : base;
+  // a swapped image has its own scale (built-ins come drawn at their size)
+  const fxScale = swapped ? (p.scale ?? r.scale) : r.scale;
   const normal = layer(base, r.scale, r.tint);
-  const flash = e.mode === "tint" ? layer(fxImg, r.scale, e.color, "recolor") : layer(fxImg, r.scale, r.tint);
+  const flash = e.mode === "tint" ? layer(fxImg, fxScale, e.color, "recolor") : layer(fxImg, fxScale, r.tint);
   const ctx = canvas.getContext("2d");
   if (!ctx || run !== fxRun) return;
   const { width: W, height: H } = canvas;
