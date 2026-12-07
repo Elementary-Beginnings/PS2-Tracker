@@ -12,7 +12,19 @@ Follow friends or outfit members (up to 20) alongside your own characters.
 - Column *Server / Continent*: last server and continent of the running
   session (names from Census).
 - **Import from an outfit** by tag or name, optionally only online members.
-- Stored sessions per character and a delete function.
+- Stored sessions per character.
+- **Manage players**: one list of tracked, paused and formerly tracked players
+  (no longer in the list, stored sessions kept), with search, filter
+  (*All / Tracked / Paused / Formerly tracked*), sorting (name, last active,
+  sessions) and multiple selection. Per player: *Pause*/*Resume* tracking,
+  *Remove* (from the list, sessions kept), for formerly tracked players
+  *Track again* and *Delete sessions*; *Delete all formerly tracked* at once.
+  Removing and deleting wait 8 seconds with *Undo* instead of a confirmation
+  dialog; leaving the page carries a waiting removal out.
+- **Clean up automatically** (off by default): players without activity for a
+  set number of days leave the tracking list; their sessions stay (they become
+  formerly tracked). Players of older versions count from the first start
+  with 1.4.
 - A new or removed member (also by outfit import) is subscribed or unsubscribed
   right away on the open event stream connection (`ESS subscription updated
   added=… removed=…` in the log); Squad page, overlay and OBS show it

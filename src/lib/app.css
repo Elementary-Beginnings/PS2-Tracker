@@ -16,10 +16,13 @@
   --bad: #ffa557;
   --warn: #e9b949;
   --danger: #ff6b6b;
-  /* kill feed: kill green, death orange, own headshot cyan, headshot taken coral */
+  /* kill feed (same values in theme.ts FEED, checked by tools/contrast.mjs):
+     kill green, death orange, teamkills violet, vehicle lost steel blue,
+     own headshot cyan, headshot taken coral; every kind has its own symbol */
   --kill: #5fd99a;
   --death: #ffa557;
-  --tk: #e9b949;
+  --tk: #c39bff;
+  --vloss: #8fb8de;
   --hs: #7fd4ff;
   --hs-taken: #ff8a65;
   --s1: 8px;
@@ -48,7 +51,8 @@
   --danger: #b0262c;
   --kill: #1b7a3d;
   --death: #a34a00;
-  --tk: #8a5a00;
+  --tk: #6a3dc2;
+  --vloss: #2f5d86;
   --hs: #0b5fa5;
   --hs-taken: #b8341b;
 }
@@ -71,7 +75,8 @@
     --danger: #b0262c;
     --kill: #1b7a3d;
     --death: #a34a00;
-    --tk: #8a5a00;
+    --tk: #6a3dc2;
+  --vloss: #2f5d86;
     --hs: #0b5fa5;
     --hs-taken: #b8341b;
   }

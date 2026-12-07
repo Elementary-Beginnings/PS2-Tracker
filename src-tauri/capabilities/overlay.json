@@ -12,6 +12,7 @@
     "allow-toast-background",
     "allow-get-overlay-state",
     "allow-overlay-content-size",
-    "allow-class-icons"
+    "allow-class-icons",
+    "allow-weapon-icon"
   ]
 }

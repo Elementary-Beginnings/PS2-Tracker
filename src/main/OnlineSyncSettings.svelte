@@ -7,6 +7,7 @@
   import { api, errorText, inTauri, on } from "../lib/api";
   import { dateTime } from "../lib/format";
   import type { Config, SyncStatus } from "../lib/types";
+  import SyncCharacters from "./SyncCharacters.svelte";
 
   let { config, save, notify }: { config: Config; save: (c?: Config) => Promise<void>; notify: (t: string, e?: boolean) => void } = $props();
 
@@ -152,14 +153,17 @@
         {#if !status.account.upload_allowed}
           <p class="hint small warn">{t.onlineSync.uploadsClosed(status.account.purge_at ? dateTime(status.account.purge_at) : "–")}</p>
         {/if}
-        <div class="small">
-          <span class="muted">{t.onlineSync.characters}:</span>
-          {#if status.account.characters.length}
-            {status.account.characters.map((c) => c.name || c.character_id).join(", ")}
-          {:else}
-            {t.onlineSync.noCharacters}
-          {/if}
-        </div>
+        {#if status.characters_supported === false}
+          <div class="small">
+            <span class="muted">{t.onlineSync.characters}:</span>
+            {#if status.account.characters.length}
+              {status.account.characters.map((c) => c.name || c.character_id).join(", ")}
+            {:else}
+              {t.onlineSync.noCharacters}
+            {/if}
+          </div>
+        {/if}
+        <SyncCharacters {notify} />
         <p class="small muted">{t.onlineSync.stored(
             status.account.storage.sessions,
             size(status.account.storage.bytes),

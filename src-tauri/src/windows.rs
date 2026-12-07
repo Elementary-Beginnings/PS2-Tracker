@@ -175,8 +175,9 @@ fn object_window(app: &AppHandle, obj: Obj) -> tauri::Result<WebviewWindow> {
         .skip_taskbar(true)
         .shadow(false)
         // resizable for GTK, but pinned to one size (see `pin_size`): GTK
-        // ignores a smaller size for a window that is not resizable
-        .resizable(true)
+        // ignores a smaller size for a window that is not resizable. Not on
+        // Windows (see `object_resizable`).
+        .resizable(object_resizable())
         .focused(false)
         .focusable(false)
         .visible(false)
@@ -185,6 +186,18 @@ fn object_window(app: &AppHandle, obj: Obj) -> tauri::Result<WebviewWindow> {
         .min_inner_size(f64::from(size.0), f64::from(size.1))
         .max_inner_size(f64::from(size.0), f64::from(size.1))
         .build()
+}
+
+/// Whether the overlay object windows are created resizable. GTK needs it to
+/// shrink a window (see [`pin_size`]). On Windows it did harm: a resizable
+/// borderless window gets the `WS_THICKFRAME` style and tauri-runtime-wry puts
+/// a child window for resize handles over the edges of the webview
+/// (`undecorated_resizing::attach_resize_handler`), which takes the pointer at
+/// the edges and gave the window frame metrics that DWM accounts for. Windows
+/// resizes a window programmatically without the style, and min = max still
+/// pins the size.
+pub const fn object_resizable() -> bool {
+    !cfg!(windows)
 }
 
 /// Gives an overlay object window exactly `size` (physical pixels).
@@ -394,7 +407,6 @@ pub fn apply_object(app: &AppHandle, obj: Obj, reason: &str) -> tauri::Result<()
         return res;
     }
     let (anchor, offset, size) = obj.geometry(&o);
-    pin_size(&w, size)?;
     let mut placed = format!(
         "{} placed: size={}x{}, no monitor",
         obj.name(),
@@ -409,6 +421,11 @@ pub fn apply_object(app: &AppHandle, obj: Obj, reason: &str) -> tauri::Result<()
             m.size().height,
         );
         let (x, y) = overlay::place(area, size, overlay::Anchor::parse(&anchor), offset);
+        // position first, then the size, then the position once more: moving
+        // onto a monitor with another scale lets Windows (WM_DPICHANGED) and
+        // GTK rescale the window, which would undo a size set before the move
+        w.set_position(PhysicalPosition::new(x, y))?;
+        pin_size(&w, size)?;
         w.set_position(PhysicalPosition::new(x, y))?;
         st.overlay_target
             .lock()
@@ -428,6 +445,8 @@ pub fn apply_object(app: &AppHandle, obj: Obj, reason: &str) -> tauri::Result<()
             area.2,
             area.3
         );
+    } else {
+        pin_size(&w, size)?;
     }
     w.show()?;
     w.set_always_on_top(true)?;
@@ -699,6 +718,41 @@ pub struct MoveLayerState {
     pub failed_hotkeys: Vec<String>,
     /// The move mode ends by itself after this long without input (0 = off).
     pub idle_timeout_secs: u32,
+    /// Where the layer window really is (inner area, physical pixels): the
+    /// page maps positions through it instead of trusting that the window got
+    /// exactly the monitor area and that `devicePixelRatio` matches it
+    /// (Windows rescales a window that moves onto a monitor with another
+    /// scale, see [`place_layer`]).
+    pub window: Option<LayerRect>,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Inner area of the move layer window (physical pixels).
+fn layer_rect(app: &AppHandle) -> Option<LayerRect> {
+    let w = app.get_webview_window(MOVE_LAYER)?;
+    let p = w.inner_position().ok()?;
+    let s = w.inner_size().ok()?;
+    Some(LayerRect {
+        x: p.x,
+        y: p.y,
+        width: s.width,
+        height: s.height,
+    })
+}
+
+/// Whether the layer covers the monitor (a pixel of tolerance).
+pub fn layer_fits(r: LayerRect, m: &MonitorInfo) -> bool {
+    (r.x - m.x).abs() <= 1
+        && (r.y - m.y).abs() <= 1
+        && r.width.abs_diff(m.width) <= 1
+        && r.height.abs_diff(m.height) <= 1
 }
 
 pub fn move_layer_state(app: &AppHandle) -> Option<MoveLayerState> {
@@ -722,6 +776,7 @@ pub fn move_layer_state(app: &AppHandle) -> Option<MoveLayerState> {
     // before the lock: from a worker thread this waits for the main thread,
     // and a move-layer command on the main thread needs the session lock
     let monitors = monitors(app);
+    let window = layer_rect(app);
     let g = lock(&st.move_session);
     let s = g.as_ref()?;
     Some(MoveLayerState {
@@ -736,6 +791,7 @@ pub fn move_layer_state(app: &AppHandle) -> Option<MoveLayerState> {
         hotkey_finish,
         failed_hotkeys,
         idle_timeout_secs,
+        window,
     })
 }
 
@@ -897,11 +953,44 @@ fn open_layer(app: &AppHandle, m: &MonitorInfo, generation: u64) -> tauri::Resul
     Ok(())
 }
 
+/// Puts the layer over the monitor. Position before size: on Windows a move
+/// onto a monitor with another scale rescales the window (WM_DPICHANGED), so a
+/// size set before the move came out wrong and the layer no longer matched
+/// the monitor (objects drawn and dropped off their real place).
 fn place_layer(w: &WebviewWindow, m: &MonitorInfo) -> tauri::Result<()> {
+    w.set_position(PhysicalPosition::new(m.x, m.y))?;
     w.set_size(PhysicalSize::new(m.width, m.height))?;
     w.set_position(PhysicalPosition::new(m.x, m.y))?;
     w.show()?;
     w.set_always_on_top(true)
+}
+
+/// A moment after opening: if the layer does not cover the monitor (scale
+/// change, window manager), place it once more and send the new state.
+fn check_layer_place(app: &AppHandle, m: &MonitorInfo, generation: u64) {
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    if !session_alive(app, generation) {
+        return;
+    }
+    let h = app.clone();
+    let mm = m.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(r) = layer_rect(&h) else {
+            return;
+        };
+        if !layer_fits(r, &mm) {
+            tracing::warn!(
+                got = %format!("{},{} {}x{}", r.x, r.y, r.width, r.height),
+                want = %format!("{},{} {}x{}", mm.x, mm.y, mm.width, mm.height),
+                "move layer does not cover the monitor, placing it again"
+            );
+            if let Some(w) = h.get_webview_window(MOVE_LAYER) {
+                let _ = place_layer(&w, &mm);
+            }
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    emit_move_state(app);
 }
 
 fn session_alive(app: &AppHandle, generation: u64) -> bool {
@@ -961,6 +1050,7 @@ fn layer_input(app: &AppHandle, m: &MonitorInfo, generation: u64) {
     if !session_alive(app, generation) {
         return;
     }
+    check_layer_place(app, m, generation);
     if let Some(s) = lock(&state(app).move_session).as_mut() {
         s.focus = input.focus;
         s.pointer_free = input.pointer_free;
@@ -1189,34 +1279,50 @@ pub struct CrosshairRender {
     pub tint: String,
 }
 
-/// A PNG from the crosshair library as data URL (hit feedback "swap"); only
-/// plain file names, only valid crosshair images.
-pub fn crosshair_data_url(st: &crate::state::AppState, file: &str) -> Option<String> {
+/// A library file prepared for drawing at `size`: built-in crosshairs are
+/// drawn again at that size (sharp), custom PNGs get a whole-number scale.
+/// Only plain file names, only valid crosshair images.
+pub fn render_library_file(
+    st: &crate::state::AppState,
+    file: &str,
+    size: f32,
+) -> Option<crosshair::Rendered> {
     if file.is_empty() || file.contains(['/', '\\', ':']) || file.contains("..") {
         return None;
     }
     let bytes = std::fs::read(st.paths.crosshairs_dir().join(file)).ok()?;
-    crosshair::inspect(&bytes).ok()?;
-    Some(format!(
+    crosshair::render(file, &bytes, size).ok()
+}
+
+pub fn png_data_url(png: &[u8]) -> String {
+    format!(
         "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(&bytes)
-    ))
+        base64::engine::general_purpose::STANDARD.encode(png)
+    )
+}
+
+/// Size factor of the crosshair settings (1.3 files: the old scale).
+pub fn crosshair_size(c: &ps2_tracker_core::config::CrosshairSettings) -> f32 {
+    crosshair::clamp_size(c.size.unwrap_or(c.scale.clamp(1, 8) as f32))
+}
+
+/// Hit feedback "swap": the replacement image at the crosshair's size, with
+/// its whole-number scale.
+pub fn crosshair_data_url(st: &crate::state::AppState, file: &str) -> Option<(String, u32)> {
+    let size = crosshair_size(&st.cfg().crosshair);
+    let r = render_library_file(st, file, size)?;
+    Some((png_data_url(&r.png), r.scale))
 }
 
 pub fn crosshair_render(app: &AppHandle) -> Option<CrosshairRender> {
     let st = state(app);
     let c = st.cfg().crosshair.clone();
-    let path = st.paths.crosshairs_dir().join(&c.file);
-    let bytes = std::fs::read(path).ok()?;
-    let (width, height) = crosshair::inspect(&bytes).ok()?;
+    let r = render_library_file(&st, &c.file, crosshair_size(&c))?;
     Some(CrosshairRender {
-        data_url: format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(&bytes)
-        ),
-        width,
-        height,
-        scale: c.scale.clamp(1, 8),
+        data_url: png_data_url(&r.png),
+        width: r.width,
+        height: r.height,
+        scale: r.scale,
         opacity: c.opacity,
         tint: c.tint,
     })
@@ -1408,6 +1514,35 @@ mod tests {
         assert!(!diag_reason("move"));
         assert!(!diag_reason("content size"));
         assert!(diag_reason("focus watcher"));
+    }
+
+    #[test]
+    fn layer_fit_tolerates_one_pixel() {
+        let m = super::MonitorInfo {
+            name: "A".into(),
+            x: 1920,
+            y: 0,
+            width: 2560,
+            height: 1440,
+            scale_factor: 1.25,
+            primary: false,
+        };
+        let r = |x, y, width, height| super::LayerRect {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert!(super::layer_fits(r(1920, 0, 2560, 1440), &m));
+        assert!(super::layer_fits(r(1921, 0, 2559, 1440), &m));
+        // rescaled by a scale change (1.25 → 1.0)
+        assert!(!super::layer_fits(r(1920, 0, 2048, 1152), &m));
+        assert!(!super::layer_fits(r(0, 0, 2560, 1440), &m));
+    }
+
+    #[test]
+    fn overlay_windows_resizable_only_for_gtk() {
+        assert_eq!(super::object_resizable(), !cfg!(windows));
     }
 
     #[test]

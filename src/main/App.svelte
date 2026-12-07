@@ -97,11 +97,34 @@
   const activeChar = $derived(config?.character.find((c) => c.enabled && c.id) ?? null);
   const activeFaction = $derived(snapshot?.faction_id ?? activeChar?.faction_id ?? null);
 
+  /** The system scheme, for "Follow system" (accent colours differ per mode). */
+  let systemLight = $state(typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: light)").matches);
+  onMount(() => {
+    if (typeof matchMedia === "undefined") return;
+    const mq = matchMedia("(prefers-color-scheme: light)");
+    const onChange = () => (systemLight = mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  });
+
   $effect(() => {
     const theme = config?.ui.theme ?? "dark";
+    void systemLight;
     document.documentElement.dataset.theme = theme;
     applyAccent(config?.ui.accent ?? "faction", config?.ui.accent_custom ?? "", activeFaction, theme);
   });
+
+  const THEMES: { v: "dark" | "light" | "system"; icon: IconName; label: string }[] = [
+    { v: "dark", icon: "moon", label: t.settings.themeDark },
+    { v: "light", icon: "sun", label: t.settings.themeLight },
+    { v: "system", icon: "monitor", label: t.settings.themeSystem },
+  ];
+  const themeNow = $derived(THEMES.some((x) => x.v === config?.ui.theme) ? config!.ui.theme : "system");
+  function setTheme(v: Config["ui"]["theme"]) {
+    if (!config || config.ui.theme === v) return;
+    config.ui.theme = v;
+    save();
+  }
 
   async function copyVersion() {
     if (!$appInfo) return;
@@ -190,6 +213,20 @@
       <span class="logo" aria-hidden="true"></span>
       <strong>{t.app.name}</strong>
     </div>
+    {#if config}
+      <div class="theme" role="radiogroup" aria-label={t.settings.theme}>
+        {#each THEMES as th (th.v)}
+          <button
+            class="th"
+            class:on={themeNow === th.v}
+            role="radio"
+            aria-checked={themeNow === th.v}
+            title={t.settings.themeSwitch(th.label)}
+            onclick={() => setTheme(th.v)}
+          ><Icon name={th.icon} size={15} /><span>{t.settings.themeShort[th.v]}</span></button>
+        {/each}
+      </div>
+    {/if}
     {#each groups as g, gi (gi)}
       {#if g.title}<div class="group">{g.title}</div>{:else}<div class="sep"></div>{/if}
       {#each g.items as p (p.id)}
@@ -297,6 +334,39 @@
       var(--panel);
     border: 1px solid var(--line);
     flex: none;
+  }
+  .theme {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 2px;
+    margin: 0 var(--s1) var(--s1);
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+  }
+  .th {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
+    padding: 2px 4px;
+    font-size: 0.78rem;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--muted);
+  }
+  .th:hover {
+    color: var(--text);
+    border-color: transparent;
+    background: var(--panel);
+  }
+  .th.on {
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
   }
   .group {
     margin: var(--s2) var(--s1) 4px;

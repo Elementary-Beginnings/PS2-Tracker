@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-squad-overview"
+description = "Enables the squad_overview command without any pre-configured scope."
+commands.allow = ["squad_overview"]
+
+[[permission]]
+identifier = "deny-squad-overview"
+description = "Denies the squad_overview command without any pre-configured scope."
+commands.deny = ["squad_overview"]

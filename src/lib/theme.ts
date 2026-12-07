@@ -27,6 +27,20 @@ export const SURFACES = {
   light: { bg: "#f3f4f7", bg2: "#e9ecf1", panel: "#ffffff", text: "#1a1f29", muted: "#5a6372", good: "#1a5fb4", bad: "#a34a00" },
 };
 
+/** Kill feed colours as in app.css (--kill, --death, --tk, --vloss) and the
+ *  overlay (always dark); checked against the surfaces by tools/contrast.mjs.
+ *  Teamkills are violet so they do not look like deaths (orange); vehicle
+ *  lost is steel blue. */
+export const FEED = {
+  dark: { kill: "#5fd99a", death: "#ffa557", tk: "#c39bff", vloss: "#8fb8de" },
+  light: { kill: "#1b7a3d", death: "#a34a00", tk: "#6a3dc2", vloss: "#2f5d86" },
+};
+
+/** Card colour of the overlay at full opacity (rgb 15 18 24, Overlay.svelte). */
+export const OVERLAY_PANEL = {
+  bg: "#0f1218",
+};
+
 export function factionAccent(factionId: number | null | undefined): AccentName {
   return ({ 1: "vs", 2: "nc", 3: "tr", 4: "nso" } as Record<number, AccentName>)[factionId ?? 0] ?? "neutral";
 }

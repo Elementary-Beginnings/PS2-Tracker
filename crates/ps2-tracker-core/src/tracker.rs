@@ -366,6 +366,9 @@ pub struct FeedRow {
     #[serde(default)]
     pub other_label: String,
     pub weapon_name: String,
+    /// Census item ID of the weapon (0 = none/unknown), for its picture.
+    #[serde(default)]
+    pub weapon_id: u32,
     pub headshot: bool,
     pub vehicle_name: String,
     /// Class of the other party (kill: victim, death: attacker), if known.
@@ -374,6 +377,10 @@ pub struct FeedRow {
     /// Own class at the time, if known.
     #[serde(default)]
     pub my_class: Option<Class>,
+    /// Public details of the other player (outfit, battle rank, lifetime
+    /// K/D), once Census answered; `None` for the environment and suicides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_info: Option<crate::census::PlayerInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -627,6 +634,7 @@ fn feed_row(e: &FeedEntry, me: CharacterId, names: &NameCache) -> Option<FeedRow
         other_name,
         other_label: other_label.into(),
         weapon_name: names.items.get(&weapon).cloned().unwrap_or_default(),
+        weapon_id: weapon,
         headshot,
         vehicle_name: if vehicle == 0 {
             String::new()
@@ -635,6 +643,11 @@ fn feed_row(e: &FeedEntry, me: CharacterId, names: &NameCache) -> Option<FeedRow
         },
         other_class: class_of_opt(e.other_loadout),
         my_class: class_of_opt(e.my_loadout),
+        other_info: if kind == "suicide" || other == 0 {
+            None
+        } else {
+            names.players.get(&other).cloned()
+        },
     })
 }
 

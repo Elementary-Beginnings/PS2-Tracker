@@ -5,6 +5,20 @@ export interface CharacterSettings {
   id?: string;
   faction_id?: number;
   enabled: boolean;
+  /** When added (Unix seconds), squad only. */
+  added_at?: number | null;
+}
+
+/** A player on the squad page (see `squad_overview`). */
+export interface SquadEntry {
+  character_id: string;
+  name: string;
+  faction_id: number | null;
+  /** tracked now, tracking paused, or no longer listed with sessions kept */
+  status: "active" | "paused" | "former";
+  sessions: number;
+  last_seen: number | null;
+  added_at: number | null;
 }
 
 export interface PackBackground {
@@ -48,6 +62,14 @@ export interface OverlaySettings {
   popup_monitor: string;
   squad_metric: string;
   squad_min_kills: number;
+  /** Stat tiles in order (empty = the 1.3 set, see overlayLayout.ts). */
+  tiles?: string[];
+  /** Order of the blocks (missing ones appended). */
+  sections?: string[];
+  /** Kill feed / weapon rows (0 = default). */
+  feed_rows?: number;
+  weapon_rows?: number;
+  show_header?: boolean;
   enabled: boolean;
   monitor: string;
   x: number;
@@ -87,7 +109,10 @@ export interface VoiceSettings {
 export interface CrosshairSettings {
   enabled: boolean;
   file: string;
+  /** Whole-number scale of 1.3 and older; `size` counts since 1.4. */
   scale: number;
+  /** Size factor 0.25–6 (null only in files of 1.3 and older). */
+  size?: number | null;
   opacity: number;
   tint: string;
   offset_x: number;
@@ -106,6 +131,8 @@ export interface Config {
   census: { service_id: string };
   character: CharacterSettings[];
   squad: CharacterSettings[];
+  /** Squad page options: automatic clean-up after N days (0 = off). */
+  squad_options?: { auto_remove_days: number };
   discord: { enabled: boolean; app_id: string; show_character: boolean; show_kd: boolean; show_kills: boolean; show_duration: boolean; show_location: boolean };
   updates: { check_on_start: boolean };
   /** Online sync to the ELME stats server (off by default). */
@@ -123,6 +150,8 @@ export interface Config {
     webkit_dmabuf_workaround: boolean;
     webkit_compositing_workaround: boolean;
     debug_console: boolean;
+    /** Kill symbol: picture of the weapon (Census), else the own symbol. */
+    weapon_images?: boolean;
     accent: "faction" | "neutral" | "custom";
     accent_custom: string;
     setup_done: boolean;
@@ -164,12 +193,28 @@ export interface FeedRow {
   /** "" | "self" | "environment" | "pending" | "unknown" */
   other_label?: string;
   weapon_name: string;
+  /** Census item ID of the weapon (0 = none). */
+  weapon_id?: number;
   headshot: boolean;
   vehicle_name: string;
   /** Class of the other party (kill: victim, death: attacker), null if unknown. */
   other_class?: ClassId | null;
   /** Own class at the time, null if unknown. */
   my_class?: ClassId | null;
+  /** Public details of the other player, once Census answered. */
+  other_info?: PlayerInfo | null;
+}
+
+/** Public details of another player (Census, cached for the run). */
+export interface PlayerInfo {
+  faction_id: number;
+  battle_rank: number;
+  /** ASP level, 0 = none */
+  prestige: number;
+  outfit_tag: string;
+  outfit_name: string;
+  kills: number | null;
+  deaths: number | null;
 }
 
 /** Infantry class (from the ESS loadout ID, see crates/ps2-tracker-core/src/classes.rs). */
@@ -282,6 +327,8 @@ export interface MoveLayerState {
   hotkey_finish: string;
   failed_hotkeys: string[];
   idle_timeout_secs: number;
+  /** Real inner area of the layer window (physical px), if known. */
+  window?: { x: number; y: number; width: number; height: number } | null;
 }
 
 export interface HotkeyFailure {
@@ -358,6 +405,21 @@ export interface SyncStatus {
   last_error: string | null;
   server_unavailable: boolean;
   counts: { queued: number; failed: number; synced: number };
+  /** The member's characters on the server, once loaded. */
+  characters?: LinkedCharacter[] | null;
+  /** false: the server has no character management (section hidden). */
+  characters_supported?: boolean | null;
+}
+
+/** A PS2 character of the signed-in member on the stats server. */
+export interface LinkedCharacter {
+  character_id: string;
+  name: string;
+  faction: number | null;
+  outfit_tag: string | null;
+  /** Decides Discord rank and nickname, default in the stats. */
+  main: boolean;
+  status: "confirmed" | "pending" | "rejected" | string;
 }
 
 export interface EventLine {
@@ -588,6 +650,16 @@ export interface CrosshairItem {
   width: number;
   height: number;
   data_url: string;
+  /** Built-in crosshair: drawn sharp at every size. */
+  builtin?: boolean;
+}
+
+export interface CrosshairPreview {
+  data_url: string;
+  width: number;
+  height: number;
+  scale: number;
+  builtin: boolean;
 }
 
 export interface FxEffect {
@@ -615,6 +687,8 @@ export interface CrosshairFx {
   kind: FxKind;
   effect: FxEffect;
   data_url: string | null;
+  /** Whole-number scale of the swap image (1 for built-ins). */
+  scale?: number;
 }
 
 export interface CrosshairRender {

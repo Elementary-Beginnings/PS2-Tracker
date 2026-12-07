@@ -11,7 +11,7 @@ export function demoCrosshairs() {
   g.fillRect(2, 11, 7, 1);
   g.fillRect(14, 11, 7, 1);
   g.fillRect(11, 11, 1, 1);
-  return [{ file: "kreuz-punkt-gruen.png", width: 23, height: 23, data_url: c.toDataURL("image/png") }];
+  return [{ file: "cross-dot-green.png", width: 23, height: 23, data_url: c.toDataURL("image/png"), builtin: true }];
 }
 
 export function demoOverview(): VoiceOverview {
@@ -68,6 +68,7 @@ export function demoConfig(p?: URLSearchParams): Config {
     census: { service_id: "demo0preview0id" },
     character: [{ name: NAMES[f] ?? "Sample", id: "1", faction_id: f, enabled: true }],
     squad: [],
+    squad_options: { auto_remove_days: 0 },
     discord: { enabled: false, app_id: "", show_character: true, show_kd: true, show_kills: true, show_duration: true, show_location: false },
     updates: { check_on_start: false },
     online_sync: { enabled: false, api_base: "https://stats.elme.games/api/v1", discord_client_id: "" },
@@ -127,8 +128,9 @@ export function demoConfig(p?: URLSearchParams): Config {
     },
     crosshair: {
       enabled: false,
-      file: "kreuz-punkt-gruen.png",
+      file: "cross-dot-green.png",
       scale: 1,
+      size: 0.75,
       opacity: 1,
       tint: "",
       offset_x: 0,
@@ -187,8 +189,8 @@ export function demoSnapshot(p?: URLSearchParams): Snapshot {
     streak: 4,
     best_streak: 9,
     killfeed: [
-      { timestamp: now - 20, kind: "kill", other_id: "2", other_name: "Enemy A", weapon_name: "Weapon 1", headshot: true, vehicle_name: "", other_class: "medic", my_class: "heavy_assault" },
-      { timestamp: now - 45, kind: "death", other_id: "3", other_name: "Enemy B", weapon_name: "Weapon 2", headshot: false, vehicle_name: "", other_class: "infiltrator", my_class: "heavy_assault" },
+      { timestamp: now - 20, kind: "kill", other_id: "2", other_name: "Enemy A", weapon_name: "Weapon 1", headshot: true, vehicle_name: "", other_class: "medic", my_class: "heavy_assault", other_info: { faction_id: 1, battle_rank: 87, prestige: 1, outfit_tag: "DEMO", outfit_name: "Demo Outfit", kills: 41250, deaths: 36800 } },
+      { timestamp: now - 45, kind: "death", other_id: "3", other_name: "Enemy B", weapon_name: "Weapon 2", headshot: false, vehicle_name: "", other_class: "infiltrator", my_class: "heavy_assault", other_info: { faction_id: 2, battle_rank: 120, prestige: 0, outfit_tag: "", outfit_name: "", kills: 9100, deaths: 12000 } },
       { timestamp: now - 80, kind: "vehicle_kill", other_id: "4", other_name: "Enemy C", weapon_name: "Rocket launcher", headshot: false, vehicle_name: "Sunderer" },
       { timestamp: now - 100, kind: "death", other_id: "7", other_name: "Enemy F", weapon_name: "Weapon 3", headshot: true, vehicle_name: "", other_class: "max", my_class: "heavy_assault" },
       { timestamp: now - 130, kind: "kill", other_id: "5", other_name: "Enemy D", weapon_name: "Weapon 1", headshot: false, vehicle_name: "", other_class: "light_assault", my_class: "medic" },

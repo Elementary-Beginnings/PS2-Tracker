@@ -124,7 +124,7 @@
       </div>
     </div>
   {/if}
-  <SessionView snap={snapshot} {now} primaryKd={config.ui.primary_kd} showMine={config.overlay.show_my_class} />
+  <SessionView snap={snapshot} {now} primaryKd={config.ui.primary_kd} showMine={config.overlay.show_my_class} weaponImages={config.ui.weapon_images ?? true} />
 {:else if chars.length === 0}
   <div class="card empty-state">
     <h2>{t.live.noCharacterTitle}</h2>

@@ -5,16 +5,25 @@
 A separate, transparent, click-through window exactly in the centre of the
 monitor – it does not change the game.
 
-- **Own PNG**, pixel-exact, exactly centred, scaling, opacity, tint, X/Y
+- **Own PNG**, pixel-exact, exactly centred, size, opacity, tint, X/Y
   offset, monitor, hotkeys (see [Hotkeys](Hotkeys)); optionally only while the
   game is active.
+- **Size** (25–600 %, steps of 5 %, slider with −/+ buttons, number field and
+  *100 %*): built-in crosshairs are drawn again for every size, so lines stay
+  sharp and odd line widths stay centred on one pixel; custom PNGs scale by the
+  nearest whole number (1×, 2×, …) to keep their pixels sharp. The preview
+  shows the crosshair at its real pixels and magnified 4×, with its size on
+  screen. New installations start at 75 %; settings of 1.3 and older keep
+  their look (the old whole-number scale becomes the size, 2× = 200 %).
 - **Own PNGs** – also templates from the web – can be added at any time with
   *Crosshair → Import PNG* (up to 512×512).
 
 ## Built-in crosshairs
 
-Generated in code (`crosshair.rs`, CC0, pixel-exact without anti-aliasing):
-dot, cross and circle, plus `cross` in three sizes (32, 24, 12 px; 2 px bars,
+Generated in code (`crosshair.rs`, CC0, pixel-exact without anti-aliasing),
+each described in pixels from its centre and drawn again for the chosen size:
+`dot-white`, `cross-white`, `cross-dot-green` (default) and `circle-white`,
+plus `cross` in three sizes (32, 24, 12 px at 100 %; 2 px bars,
 the large ones with a gap in the middle), `cross-dashed` and `dot`, each in
 green, magenta and red with a light dark outline, and the range ladder
 `range-ladder` in orange for 1440p and 4K (line with dots, diamond in the
@@ -23,7 +32,11 @@ weapon). The crosses with 2 px bars have an even side length; their centre lies
 between two pixels, like the centre of a monitor with an even resolution.
 
 New built-in crosshairs are added to the library at the next start; existing
-files stay unchanged. As files:
+files stay unchanged. 1.4 renamed the four classics from German to English
+(`punkt` → `dot-white`, `kreuz` → `cross-white`, `kreuz-punkt-gruen` →
+`cross-dot-green`, `kreis` → `circle-white`): the files in the library and the
+settings (crosshair and hit feedback) are renamed at the first start; a file
+you changed keeps its content and is then treated like a custom PNG. As files:
 `cargo run -p ps2-tracker-core --example crosshair_dump -- <folder>`.
 
 ## Only while the game is active

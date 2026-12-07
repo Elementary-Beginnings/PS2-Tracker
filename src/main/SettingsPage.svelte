@@ -123,13 +123,17 @@
   </section>
 {:else if tab === "appearance"}
   <section class="card grid narrow">
-    <label class="field">{t.settings.theme}
-      <select bind:value={config.ui.theme} onchange={() => save()}>
-        <option value="dark">{t.settings.themeDark}</option>
-        <option value="light">{t.settings.themeLight}</option>
-        <option value="system">{t.settings.themeSystem}</option>
-      </select>
-    </label>
+    <fieldset class="grid">
+      <legend>{t.settings.theme}</legend>
+      <div class="themes">
+        {#each [["dark", t.settings.themeDark], ["light", t.settings.themeLight], ["system", t.settings.themeSystem]] as [v, l] (v)}
+          <label class="check theme-opt" class:on={config.ui.theme === v}
+            ><input type="radio" name="theme" value={v} bind:group={config.ui.theme} onchange={() => save()} /> {l}</label
+          >
+        {/each}
+      </div>
+      <span class="small muted">{t.settings.themeHint}</span>
+    </fieldset>
     <fieldset class="grid">
       <legend>{t.settings.accent}</legend>
       <label class="check"><input type="radio" name="accent" value="faction" bind:group={config.ui.accent} onchange={() => save()} /> {t.settings.accentFaction}</label>
@@ -138,6 +142,11 @@
         {#if config.ui.accent === "custom"}<input type="color" bind:value={config.ui.accent_custom} onchange={() => save()} aria-label={t.settings.accentCustom} />{/if}
       </label>
     </fieldset>
+    <label class="check"
+      ><input type="checkbox" checked={config.ui.weapon_images ?? true} onchange={(e) => { config.ui.weapon_images = e.currentTarget.checked; save(); }} />
+      {t.settings.weaponImages}</label
+    >
+    <span class="small muted">{t.settings.weaponImagesHint}</span>
     <label class="check"><input type="checkbox" bind:checked={config.ui.x11_backend} onchange={() => save()} /> {t.settings.x11Backend}</label>
   </section>
 {:else if tab === "privacy"}
@@ -223,5 +232,19 @@
   }
   input[type="number"] {
     width: 7rem;
+  }
+  .themes {
+    display: flex;
+    gap: var(--s1);
+    flex-wrap: wrap;
+  }
+  .theme-opt {
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .theme-opt.on {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
   }
 </style>

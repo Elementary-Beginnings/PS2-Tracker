@@ -1,15 +1,24 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import { api, inTauri, on } from "../lib/api";
   import type { FeedRow, OverlaySettings, PackBackground, Snapshot, Toast } from "../lib/types";
-  import { delta, duration, faction, feedIcon, feedLabel, feedTone, feedWho, num, pct } from "../lib/format";
+  import { delta, duration, faction, feedLabel, feedLabelShort, feedTone, feedWho, num, pct } from "../lib/format";
+  import { feedRowsOf, sectionsOf, shortWeapon, tilesOf, weaponRowsOf, type TileKey } from "../lib/overlayLayout";
   import { demoSnapshot } from "../lib/demo";
   import { playtime } from "../lib/resume";
   import { t } from "../lib/i18n";
   import ClassIcon from "../lib/ClassIcon.svelte";
+  import FeedIcon from "../lib/FeedIcon.svelte";
+  import { watchContentSize } from "../lib/contentSize";
 
-  /** preview: drawn inside the move layer (never reports a size, never hidden). */
-  let { preview = false }: { preview?: boolean } = $props();
+  /** preview: drawn inside the move layer or the settings page (never
+   *  reports a size, never hidden). `settings`/`sample`: what the settings
+   *  page shows (unsaved settings, sample data). */
+  let {
+    preview = false,
+    settings = undefined,
+    sample = undefined,
+  }: { preview?: boolean; settings?: OverlaySettings; sample?: Snapshot | null } = $props();
 
   const obs = !inTauri();
   const params = new URLSearchParams(location.search);
@@ -32,7 +41,10 @@
   };
 
   let bg = $state<PackBackground | null>(null);
-  let o = $state<OverlaySettings>(defaults);
+  /** Kill symbol: weapon picture (Settings → Appearance). */
+  let weaponImages = $state(true);
+  let loaded = $state<OverlaySettings>(defaults);
+  const o = $derived(settings ?? loaded);
   let snap = $state<Snapshot | null>(null);
   /** Move mode: the real window shows nothing (the move layer draws it). */
   let edit = $state(false);
@@ -45,7 +57,7 @@
   let ready = $state(false);
 
   if (demo) {
-    o = {
+    loaded = {
       ...defaults,
       ...PRESETS[params.get("preset") ?? "full"],
       style: params.get("style") ?? "card",
@@ -94,7 +106,9 @@
       on<boolean>("overlay-mode", (e) => (edit = preview ? false : e)),
       on<Toast>("toast", toast),
       on("config-changed", async () => {
-        o = (await api.getConfig()).overlay;
+        const c = await api.getConfig();
+        loaded = c.overlay;
+        weaponImages = c.ui.weapon_images ?? true;
         bg = await api.toastBackground();
         await refreshState();
       }),
@@ -105,7 +119,9 @@
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       try {
-        o = (await api.getConfig()).overlay;
+        const c = await api.getConfig();
+        loaded = c.overlay;
+        weaponImages = c.ui.weapon_images ?? true;
         bg = await api.toastBackground();
         snap = await api.getSnapshot();
         await refreshState();
@@ -122,27 +138,26 @@
     };
   });
 
-  // Report the content size (physical pixels) whenever something that changes
-  // the layout changes; the backend resizes the window only if it differs.
+  // Report the content size (physical pixels) whenever it really changes:
+  // settings, size step, class icons, fonts, another monitor scale (see
+  // contentSize.ts). Rows have a fixed height, so new kill feed lines or
+  // squad rows do not change it; the backend ignores changes of 1 px.
   $effect(() => {
-    // squad_metric/squad_min_kills are left out on purpose: fixed rows, same size
-    void [o.show_stats, o.show_comparison, o.show_killfeed, o.show_weapons, o.compact, o.scale, o.style, factor, o.show_kd_revived, o.show_squad];
     if (obs || preview || !root || !ready) return;
-    tick().then(() => {
-      if (!root) return;
-      const r = root.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      api.overlayContentSize("stats", Math.ceil(r.width * dpr), Math.ceil(r.height * dpr)).catch(() => {});
+    return watchContentSize(root, (w, h) => {
+      api.overlayContentSize("stats", w, h).catch(() => {});
     });
   });
 
-  const f = $derived(faction(snap?.faction_id));
-  const dur = $derived(snap ? playtime(snap, now) : 0);
-  const feedRows = $derived(o.compact ? 3 : 5);
-  const feed = $derived(Array.from({ length: feedRows }, (_, i) => snap?.killfeed[i] ?? null));
-  const weapons = $derived(Array.from({ length: 4 }, (_, i) => snap?.weapons[i] ?? null));
+  /** What is drawn: the sample of the settings preview, else the session. */
+  const shown = $derived(sample !== undefined ? sample : snap);
+  const f = $derived(faction(shown?.faction_id));
+  const dur = $derived(shown ? playtime(shown, now) : 0);
+  const sections = $derived(sectionsOf(o));
+  const feed = $derived(Array.from({ length: feedRowsOf(o) }, (_, i) => shown?.killfeed[i] ?? null));
+  const weapons = $derived(Array.from({ length: weaponRowsOf(o) }, (_, i) => shown?.weapons[i] ?? null));
   /** Always three rows: the block never changes the window size. */
-  const squad = $derived(Array.from({ length: 3 }, (_, i) => snap?.squad_top?.[i] ?? null));
+  const squad = $derived(Array.from({ length: 3 }, (_, i) => shown?.squad_top?.[i] ?? null));
   const squadValue = (v: number) => (o.squad_metric === "kills" ? String(Math.round(v)) : num(v, 2));
   /** A row below the minimum kills shows its kills against the minimum. */
   const squadText = (r: { value: number; kills: number; qualified?: boolean }) =>
@@ -155,26 +170,26 @@
   const hasOther = (e: FeedRow) => personKinds.has(e.kind) && e.other_label !== "environment" && e.other_label !== "self";
   type Tile = { v: string; l: string };
   const tiles = $derived.by((): Tile[] => {
-    const s = snap;
-    const all: Tile[] = [
-      { v: s ? num(s.rates.kd, 2) : dash, l: t.session.tiles.kd },
-      ...(o.show_kd_revived ? [{ v: s ? num(s.rates.kd_revived ?? s.rates.kd, 2) : dash, l: t.overlay.kdRevivedTile }] : []),
-      { v: s ? num(s.rates.kpm, 2) : dash, l: t.session.tiles.kpm },
-      { v: s ? pct(s.rates.hsr, 0) : dash, l: t.session.tiles.hsr },
-      { v: s ? String(s.streak) : dash, l: t.overlay.oStreak(s?.best_streak ?? 0) },
-      { v: s ? String(s.stats.kills) : dash, l: t.session.tiles.kills },
-      { v: s ? String(s.stats.deaths) : dash, l: t.session.tiles.deaths },
-      { v: s ? String(s.stats.revives) : dash, l: t.session.tiles.revives },
-      { v: s ? `${num(s.rates.xp_per_hour / 1000, 1)}k` : dash, l: t.session.tiles.xph },
-    ];
-    return o.compact ? all.slice(0, o.show_kd_revived ? 5 : 4) : all;
+    const s = shown;
+    const tile: Record<TileKey, Tile> = {
+      kd: { v: s ? num(s.rates.kd, 2) : dash, l: t.session.tiles.kd },
+      kd_revived: { v: s ? num(s.rates.kd_revived ?? s.rates.kd, 2) : dash, l: t.overlay.kdRevivedTile },
+      kpm: { v: s ? num(s.rates.kpm, 2) : dash, l: t.session.tiles.kpm },
+      hsr: { v: s ? pct(s.rates.hsr, 0) : dash, l: t.session.tiles.hsr },
+      streak: { v: s ? String(s.streak) : dash, l: t.overlay.oStreak(s?.best_streak ?? 0) },
+      kills: { v: s ? String(s.stats.kills) : dash, l: t.session.tiles.kills },
+      deaths: { v: s ? String(s.stats.deaths) : dash, l: t.session.tiles.deaths },
+      revives: { v: s ? String(s.stats.revives) : dash, l: t.session.tiles.revives },
+      xph: { v: s ? `${num(s.rates.xp_per_hour / 1000, 1)}k` : dash, l: t.session.tiles.xph },
+    };
+    return tilesOf(o).map((k) => tile[k]);
   });
   const cmp = $derived(
-    snap?.comparison
+    shown?.comparison
       ? [
-          { l: t.session.tiles.kd, d: snap.comparison.kd.delta_pct },
-          { l: t.session.tiles.kpm, d: snap.comparison.kpm.delta_pct },
-          { l: t.session.tiles.hsr, d: snap.comparison.hsr.delta_pct },
+          { l: t.session.tiles.kd, d: shown.comparison.kd.delta_pct },
+          { l: t.session.tiles.kpm, d: shown.comparison.kpm.delta_pct },
+          { l: t.session.tiles.hsr, d: shown.comparison.hsr.delta_pct },
         ]
       : [],
   );
@@ -195,82 +210,78 @@
   style:font-size={`${16 * factor * o.scale}px`}
 >
   <div class="card" role="status" aria-label={t.overlay.title}>
-    <div class="head">
-      <span class="fac">{f.short}</span>
-      <strong class="name">{snap?.character_name ?? t.overlay.waiting}</strong>
-      <span class="dur">{snap ? duration(dur) : dash}</span>
-    </div>
-
-    {#if o.show_stats}
-      <div class="tiles" class:four={o.compact}>
-        {#each tiles as x, i (i)}
-          <div class="tile"><b>{x.v}</b><span>{x.l}</span></div>
-        {/each}
+    {#if o.show_header !== false}
+      <div class="head">
+        <span class="fac">{f.short}</span>
+        <strong class="name">{shown?.character_name ?? t.overlay.waiting}</strong>
+        <span class="dur">{shown ? duration(dur) : dash}</span>
       </div>
     {/if}
 
-    {#if o.show_comparison}
-      <div class="cmp">
-        {#each cmp.length ? cmp : [{ l: t.session.tiles.kd, d: null }, { l: t.session.tiles.kpm, d: null }, { l: t.session.tiles.hsr, d: null }] as c (c.l)}
-          <span>{c.l} <em class:up={(c.d ?? 0) > 0} class:down={(c.d ?? 0) < 0}>{c.d == null ? dash : `${c.d > 0 ? "▲" : c.d < 0 ? "▼" : ""} ${delta(c.d)}`}</em></span>
-        {/each}
-        <span class="vs">{t.overlay.vsLifetime}</span>
-      </div>
-    {/if}
-
-    {#if o.show_killfeed}
-      <div class="feed">
-        {#each feed as e, i (i)}
-          <div class="fe {e ? feedTone(e.kind) : 'empty'}">
-            {#if e}
-              <span class="ic" aria-hidden="true">{feedIcon[e.kind] ?? "•"}</span>
-              <span class="k">{feedLabel(e.kind)}</span>
-              <span class="who" class:dim={!e.other_name && !e.vehicle_name}
-                >{#if o.show_my_class && hasOther(e)}<ClassIcon cls={e.my_class} title={t.classes.mine} /><span class="sep">›</span>{/if}{#if hasOther(e)}<ClassIcon
-                    cls={e.other_class}
-                    title={t.classes.enemy}
-                  />
-                {/if}{feedWho(e)}</span
-              >
-              <span class="w">{e.weapon_name}</span>
-              {#if e.headshot}
-                <span class="hs" class:taken={feedTone(e.kind) !== "kill"}>{feedTone(e.kind) === "kill" ? t.overlay.hs : t.overlay.hsTaken}</span>
-              {:else}<span></span>{/if}
-            {:else}
-              <span class="ic placeholder">·</span><span></span><span></span><span></span><span></span>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    {/if}
-
-    {#if o.show_squad}
-      <div class="squad">
-        <div class="sq-head"><span>{t.overlay.squadTitle}</span><span>{t.overlay.squadMetrics[o.squad_metric] ?? ""}{squadNotRanked ? ` · ${t.overlay.squadMin(o.squad_min_kills)}` : ""}</span></div>
-        {#each squad as r, i (i)}
-          {@const rf = faction(r?.faction_id)}
-          <div class="sq" class:own={r?.own} class:empty={!r}>
-            <span class="rank">{i + 1}</span>
-            {#if r}
-              <span class="sqf" style:background={rf.color}>{rf.short}</span><span class="who"><ClassIcon cls={r.class} title={t.classes.class} /> {r.name}</span><b class:dimmed={r.qualified === false}>{squadText(r)}</b>
-            {:else}
-              <span class="sqf none"></span><span class="who">{dash}</span><b></b>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    {/if}
-
-    {#if o.show_weapons && !o.compact}
-      <div class="weapons">
-        {#each weapons as w, i (i)}
-          <div class="wr">
-            <!-- empty rows keep their height (fixed window size) but stay invisible -->
-            <span class="who" class:placeholder={!w}>{w?.name ?? dash}</span><span>{w?.kills ?? ""}</span><span class="w">{w ? pct(w.hsr, 0) : ""}</span>
-          </div>
-        {/each}
-      </div>
-    {/if}
+    {#each sections as sec (sec)}
+      {#if sec === "stats" && o.show_stats && tiles.length}
+        <div class="tiles" class:four={o.compact}>
+          {#each tiles as x, i (i)}
+            <div class="tile"><b>{x.v}</b><span>{x.l}</span></div>
+          {/each}
+        </div>
+      {:else if sec === "comparison" && o.show_comparison}
+        <div class="cmp">
+          {#each cmp.length ? cmp : [{ l: t.session.tiles.kd, d: null }, { l: t.session.tiles.kpm, d: null }, { l: t.session.tiles.hsr, d: null }] as c (c.l)}
+            <span>{c.l} <em class:up={(c.d ?? 0) > 0} class:down={(c.d ?? 0) < 0}>{c.d == null ? dash : `${c.d > 0 ? "▲" : c.d < 0 ? "▼" : ""} ${delta(c.d)}`}</em></span>
+          {/each}
+          <span class="vs">{t.overlay.vsLifetime}</span>
+        </div>
+      {:else if sec === "killfeed" && o.show_killfeed}
+        <div class="feed">
+          {#each feed as e, i (i)}
+            <div class="fe {e ? feedTone(e.kind) : 'empty'}">
+              {#if e}
+                <span class="ic" aria-hidden="true"><FeedIcon kind={e.kind} weaponId={e.weapon_id ?? 0} images={weaponImages} /></span>
+                <span class="k" title={feedLabel(e.kind)}>{feedLabelShort(e.kind)}</span>
+                <span class="who" class:dim={!e.other_name && !e.vehicle_name}
+                  >{#if o.show_my_class && hasOther(e)}<ClassIcon cls={e.my_class} title={t.classes.mine} /><span class="sep">›</span>{/if}{#if hasOther(e)}<ClassIcon
+                      cls={e.other_class}
+                      title={t.classes.enemy}
+                    />
+                  {/if}{#if e.other_info?.outfit_tag && e.other_name}<span class="otag">[{e.other_info.outfit_tag}]</span>{/if}{feedWho(e)}</span
+                >
+                <span class="w" title={e.weapon_name}>{shortWeapon(e.weapon_name)}</span>
+                {#if e.headshot}
+                  <span class="hs" class:taken={feedTone(e.kind) !== "kill"}>{feedTone(e.kind) === "kill" ? t.overlay.hs : t.overlay.hsTaken}</span>
+                {:else}<span></span>{/if}
+              {:else}
+                <span class="ic placeholder">·</span><span></span><span></span><span></span><span></span>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {:else if sec === "squad" && o.show_squad}
+        <div class="squad">
+          <div class="sq-head"><span>{t.overlay.squadTitle}</span><span>{t.overlay.squadMetrics[o.squad_metric] ?? ""}{squadNotRanked ? ` · ${t.overlay.squadMin(o.squad_min_kills)}` : ""}</span></div>
+          {#each squad as r, i (i)}
+            {@const rf = faction(r?.faction_id)}
+            <div class="sq" class:own={r?.own} class:empty={!r}>
+              <span class="rank">{i + 1}</span>
+              {#if r}
+                <span class="sqf" style:background={rf.color}>{rf.short}</span><span class="who"><ClassIcon cls={r.class} title={t.classes.class} /> {r.name}</span><b class:dimmed={r.qualified === false}>{squadText(r)}</b>
+              {:else}
+                <span class="sqf none"></span><span class="who">{dash}</span><b></b>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {:else if sec === "weapons" && o.show_weapons && !o.compact}
+        <div class="weapons">
+          {#each weapons as w, i (i)}
+            <div class="wr">
+              <!-- empty rows keep their height (fixed window size) but stay invisible -->
+              <span class="who" class:placeholder={!w} title={w?.name ?? ""}>{w ? shortWeapon(w.name) : dash}</span><span>{w?.kills ?? ""}</span><span class="w">{w ? pct(w.hsr, 0) : ""}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    {/each}
   </div>
 
   {#if obs && o.show_toasts}
@@ -307,10 +318,11 @@
     --good: #5fd99a;
     --bad: #ffa557;
     --warn: #e9b949;
-    /* kill feed, same values as --kill/--death/--tk/--hs/--hs-taken in app.css (dark) */
+    /* kill feed, same values as --kill/--death/--tk/--vloss/--hs/--hs-taken in app.css (dark) */
     --kill: #5fd99a;
     --death: #ffa557;
-    --tk: #e9b949;
+    --tk: #c39bff;
+    --vloss: #8fb8de;
     --hs: #7fd4ff;
     --hs-taken: #ff8a65;
     --up: #62b4ff;
@@ -456,16 +468,24 @@
     border-top: 1px solid rgb(255 255 255 / 10%);
     padding-top: 0.4em;
   }
+  /* rows of the feed, weapons and squad: a fixed height, whatever they hold
+     (empty, text only, class icon, faction badge), so the card keeps its size */
   .fe {
     display: grid;
-    grid-template-columns: 1.1em 4.7em minmax(0, 1fr) minmax(0, 0.9fr) 3.4em;
+    grid-template-columns: 1.6em 4.7em minmax(0, 1fr) minmax(0, 0.9fr) 3.4em;
     gap: 0.4em;
     align-items: baseline;
-    min-height: 1.3em;
+    height: 1.3em;
   }
   .fe .ic,
   .fe .k {
     font-weight: 700;
+  }
+  /* every row on one line: short labels, fixed columns, no wrapping */
+  .fe > span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .fe.kill .ic,
   .fe.kill .k {
@@ -475,9 +495,21 @@
   .fe.death .k {
     color: var(--death);
   }
+  .fe.vloss .ic,
+  .fe.vloss .k {
+    color: var(--vloss);
+  }
   .fe.tk .ic,
-  .fe.tk .k {
+  .fe.tk .k,
+  .fe.tkd .ic,
+  .fe.tkd .k {
     color: var(--tk);
+  }
+  /* outfit tag of the other player: compact, dimmed */
+  .otag {
+    margin-right: 0.25em;
+    color: var(--muted);
+    font-size: 0.9em;
   }
   .who.dim {
     color: var(--muted);
@@ -520,7 +552,7 @@
     grid-template-columns: minmax(0, 1fr) 2.6em 3em;
     gap: 0.4em;
     text-align: right;
-    min-height: 1.3em;
+    height: 1.3em;
   }
   .wr .who {
     text-align: left;
@@ -539,7 +571,7 @@
     grid-template-columns: 1em 2.6em minmax(0, 1fr) 3.4em;
     gap: 0.4em;
     align-items: baseline;
-    min-height: 1.3em;
+    height: 1.3em;
   }
   .sq .rank {
     color: var(--muted);

@@ -86,6 +86,80 @@ impl Account {
     }
 }
 
+/// One PS2 character of the signed-in member (`GET /characters`): the main
+/// character decides Discord rank and nickname and is the default in the
+/// stats; further characters (alts) are confirmed by an officer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedCharacter {
+    #[serde(with = "crate::events::id_string")]
+    pub character_id: u64,
+    #[serde(default)]
+    pub name: String,
+    /// Faction ID (1 VS, 2 NC, 3 TR, 4 NSO); the server may send the number,
+    /// a numeric string or the short name.
+    #[serde(default, deserialize_with = "faction_any")]
+    pub faction: Option<u32>,
+    #[serde(default)]
+    pub outfit_tag: Option<String>,
+    #[serde(default)]
+    pub main: bool,
+    /// "confirmed", "pending" or "rejected" (unknown values are kept).
+    #[serde(default = "pending")]
+    pub status: String,
+}
+
+impl LinkedCharacter {
+    pub fn confirmed(&self) -> bool {
+        self.status == "confirmed"
+    }
+}
+
+fn pending() -> String {
+    "pending".into()
+}
+
+fn faction_any<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(match v {
+        Some(serde_json::Value::Number(n)) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
+        Some(serde_json::Value::String(s)) => match s.trim().to_ascii_uppercase().as_str() {
+            "VS" => Some(1),
+            "NC" => Some(2),
+            "TR" => Some(3),
+            "NSO" | "NS" => Some(4),
+            t => t.parse().ok(),
+        },
+        _ => None,
+    })
+}
+
+/// `GET /characters` answers `{"management_enabled": …, "characters": [...]}`
+/// (Playerguide 3.15.0, see its `documentation/online-sync-api.md`); a plain
+/// list is accepted too.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CharacterList {
+    Plain(Vec<LinkedCharacter>),
+    Wrapped {
+        characters: Vec<LinkedCharacter>,
+        #[serde(default)]
+        management_enabled: Option<bool>,
+    },
+}
+
+/// The member's characters and whether the server lets them be changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterListing {
+    pub characters: Vec<LinkedCharacter>,
+    /// `false`: the server lists the characters but has management switched off.
+    pub management_enabled: bool,
+}
+
+#[derive(Serialize)]
+struct AddCharacterBody<'a> {
+    name: &'a str,
+}
+
 /// Answer of `POST /auth/discord` and `POST /auth/refresh`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AuthResponse {
@@ -290,6 +364,71 @@ impl SyncApi {
             .body(body);
         let r = self.send(req).await?;
         Ok(r.status() == StatusCode::CREATED)
+    }
+
+    /// `GET /characters`: the member's characters with main flag and
+    /// status. 404 = this server does not offer character management yet.
+    pub async fn characters(&self, access: &Token) -> Result<CharacterListing, ApiError> {
+        let r = self
+            .send(
+                self.http
+                    .get(self.url("/characters"))
+                    .bearer_auth(access.expose()),
+            )
+            .await?;
+        Ok(match parse_json::<CharacterList>(r).await? {
+            CharacterList::Plain(characters) => CharacterListing {
+                characters,
+                management_enabled: true,
+            },
+            CharacterList::Wrapped {
+                characters,
+                management_enabled,
+            } => CharacterListing {
+                characters,
+                management_enabled: management_enabled.unwrap_or(true),
+            },
+        })
+    }
+
+    /// `POST /characters {name}`: asks to link another character (pending
+    /// until an officer confirms it).
+    pub async fn add_character(&self, access: &Token, name: &str) -> Result<(), ApiError> {
+        self.send(
+            self.http
+                .post(self.url("/characters"))
+                .bearer_auth(access.expose())
+                .json(&AddCharacterBody { name }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// `POST /characters/{id}/main`: makes a confirmed character the main one.
+    pub async fn set_main(&self, access: &Token, character_id: u64) -> Result<(), ApiError> {
+        self.send(
+            self.http
+                .post(self.url(&format!("/characters/{character_id}/main")))
+                .bearer_auth(access.expose()),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// `DELETE /characters/{id}`: unlinks a character (or withdraws a
+    /// request). The server refuses the main and the last character.
+    pub async fn remove_character(
+        &self,
+        access: &Token,
+        character_id: u64,
+    ) -> Result<(), ApiError> {
+        self.send(
+            self.http
+                .delete(self.url(&format!("/characters/{character_id}")))
+                .bearer_auth(access.expose()),
+        )
+        .await?;
+        Ok(())
     }
 
     fn url(&self, path: &str) -> String {

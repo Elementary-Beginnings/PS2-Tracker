@@ -1,6 +1,6 @@
 // Display formatting (English: point as decimal separator, 24-hour clock).
 import { LOCALE, t } from "./i18n";
-import type { FeedRow } from "./types";
+import type { FeedRow, PlayerInfo } from "./types";
 
 const nf = (digits: number) =>
   new Intl.NumberFormat(LOCALE, { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -77,6 +77,8 @@ export function locationLabel(l: { world_id?: number | null; zone_id?: number | 
 }
 
 export const feedLabel = (kind: string): string => t.feed[kind] ?? kind;
+/** Short one-line label of the overlay's kill feed. */
+export const feedLabelShort = (kind: string): string => t.feedShort[kind] ?? feedLabel(kind);
 
 /** "12 s ago", "5 min ago", "3 h ago", else the date. */
 export function ago(ts: number, now = Date.now() / 1000): string {
@@ -88,6 +90,22 @@ export function ago(ts: number, now = Date.now() / 1000): string {
 }
 
 /** Who the feed row is about: the other player, else the vehicle, else why there is no name. */
+/** One line about another player (tooltips, details): outfit, rank, lifetime K/D. */
+export function playerSummary(p: PlayerInfo | null | undefined): string {
+  if (!p) return t.player.loading;
+  const parts = [p.outfit_name || p.outfit_tag ? t.player.outfit(p.outfit_name || p.outfit_tag, p.outfit_tag) : t.player.noOutfit];
+  if (p.battle_rank > 0) parts.push(t.player.rank(p.battle_rank, p.prestige));
+  const kd = playerKd(p);
+  parts.push(kd == null ? t.player.noStats : t.player.kd(num(kd, 2)));
+  return parts.join(" · ");
+}
+
+/** Lifetime K/D of another player (deaths 0 → kills), null without stats. */
+export function playerKd(p: PlayerInfo | null | undefined): number | null {
+  if (!p || p.kills == null || p.deaths == null) return null;
+  return p.deaths === 0 ? p.kills : p.kills / p.deaths;
+}
+
 export const feedWho = (e: FeedRow): string =>
   e.other_name || e.vehicle_name || t.feedWho[e.other_label || "unknown"] || t.feedWho.unknown || "";
 
@@ -95,8 +113,16 @@ export const feedWho = (e: FeedRow): string =>
  * Colour class of a feed row: kill (green), death (orange), teamkill (yellow).
  * Symbol and label carry the same information, colour is never the only cue.
  */
-export const feedTone = (kind: string): "kill" | "death" | "tk" =>
-  kind === "kill" || kind === "vehicle_kill" ? "kill" : kind === "teamkill" ? "tk" : "death";
+export const feedTone = (kind: string): "kill" | "death" | "tk" | "tkd" | "vloss" =>
+  kind === "kill" || kind === "vehicle_kill"
+    ? "kill"
+    : kind === "teamkill"
+      ? "tk"
+      : kind === "teamkilled"
+        ? "tkd"
+        : kind === "vehicle_lost"
+          ? "vloss"
+          : "death";
 /** Same symbols in the app, the overlay and the OBS source (colour is never the only cue). */
 export const feedIcon: Record<string, string> = {
   kill: "✕",

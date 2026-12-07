@@ -16,6 +16,34 @@ export const toCss = (abs: number, origin: number, dpr: number): number => (abs 
 /** CSS pixel inside the layer → absolute physical coordinate (whole pixels). */
 export const toPhysical = (css: number, origin: number, dpr: number): number => Math.round(css * dpr) + origin;
 
+/** How the layer page maps absolute physical pixels to its CSS pixels:
+ *  origin and scale per axis. */
+export interface LayerMap {
+  ox: number;
+  oy: number;
+  kx: number;
+  ky: number;
+}
+
+/** The mapping from the real window area (physical px, as the backend reads
+ *  it) and the page's viewport (CSS px). `devicePixelRatio` is only the
+ *  fallback: on Windows the layer could be rescaled by a scale change
+ *  (WM_DPICHANGED) and no longer match the monitor or the ratio, which put
+ *  dragged objects off their real place, more the farther right. */
+export function layerMap(
+  win: { x: number; y: number; width: number; height: number } | null | undefined,
+  monitor: { x: number; y: number; width: number; height: number },
+  viewport: { w: number; h: number },
+  dpr: number,
+): LayerMap {
+  const r = win && win.width > 0 && win.height > 0 ? win : monitor;
+  const k = (phys: number, css: number) => (css > 0 && phys > 0 ? phys / css : dpr || 1);
+  return { ox: r.x, oy: r.y, kx: k(r.width, viewport.w), ky: k(r.height, viewport.h) };
+}
+
+export const cssX = (abs: number, m: LayerMap): number => (abs - m.ox) / m.kx;
+export const cssY = (abs: number, m: LayerMap): number => (abs - m.oy) / m.ky;
+
 /** Keeps a rectangle of `size` fully inside `area` (like the backend does). */
 export function clampInto(pos: { x: number; y: number }, size: { w: number; h: number }, area: Rect): { x: number; y: number } {
   const x = Math.max(area.x, Math.min(pos.x, area.x + area.w - size.w));
