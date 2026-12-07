@@ -5,6 +5,14 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.1] – 2026-12-07
+
+1.4.0 was tagged but never published (the release build stopped on a Tauri version check); 1.4.1 ships all changes listed under 1.4.0.
+
+### Fixed
+
+- Release build: `@tauri-apps/api` is pinned to the minor version of the `tauri` crate (2.12), which `tauri build` requires.
+
 ## [1.4.0] – 2026-12-07
 
 ### Security
