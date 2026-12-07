@@ -5,7 +5,7 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-Planned as 1.4.0 (the version files say 1.4.0 already; `tools/release.sh 1.4.0` dates this section).
+## [1.4.0] – 2026-12-07
 
 ### Security
 
