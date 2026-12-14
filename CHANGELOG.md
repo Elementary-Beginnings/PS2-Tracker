@@ -5,6 +5,8 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.2] – 2026-12-14
+
 Maintenance release with no change in behaviour.
 
 ### Changed
