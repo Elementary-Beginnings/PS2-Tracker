@@ -5,6 +5,15 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.2] – 2026-12-14
+
+Maintenance release with no change in behaviour.
+
+### Changed
+
+- **Dependencies:** Tauri 2.13 (tauri 2.13.1, @tauri-apps/api 2.13.0, dialog plugin 2.9.0), Svelte 5.60.2, Vite 8.4.1, chart.js 4.6.3, windows-sys 0.101 (Windows), rustls 0.23.48, getrandom 0.4.4.
+- **serde 1.0.230:** serde 1.0.229 was withdrawn from crates.io by its authors.
+
 ## [1.4.1] – 2026-12-07
 
 1.4.0 was tagged but never published (the release build stopped on a Tauri version check); 1.4.1 ships all changes listed under 1.4.0.
