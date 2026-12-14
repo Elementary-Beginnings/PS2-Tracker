@@ -11,6 +11,9 @@
 # hyprland/hyprland-macros (GPL-3.0) are exempt: they are only pulled in for
 # Linux by active-win-pos-rs, which the app uses on Windows only, so they are
 # never compiled into a shipped binary (see deny.toml).
+# r-efi is exempt because the action rejects an OR expression as soon as one
+# choice is on the denylist: it is "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+# we use it under MIT or Apache-2.0, and cargo-deny accepts it on that basis.
 name: Dependency review
 
 on:
@@ -39,4 +42,4 @@ jobs:
             LGPL-2.0-only, LGPL-2.0-or-later, LGPL-2.1-only, LGPL-2.1-or-later,
             LGPL-3.0-only, LGPL-3.0-or-later, SSPL-1.0
           allow-dependencies-licenses: >-
-            pkg:cargo/hyprland, pkg:cargo/hyprland-macros
+            pkg:cargo/hyprland, pkg:cargo/hyprland-macros, pkg:cargo/r-efi
