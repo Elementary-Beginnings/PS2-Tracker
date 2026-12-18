@@ -35,6 +35,16 @@
   const s = $derived(snap.stats);
   const T = t.session.tiles;
   const c = $derived(snap.comparison);
+  /** Session accuracy over all weapons (Census shot counters). */
+  const aim = $derived.by(() => {
+    let fired = 0;
+    let hits = 0;
+    for (const w of snap.weapons) {
+      fired += w.shots ?? 0;
+      hits += w.hits ?? 0;
+    }
+    return fired > 0 ? { session: hits / fired } : null;
+  });
 
   // four headline numbers, each with its lifetime difference
   const primary = $derived([
@@ -51,6 +61,7 @@
     { label: T.xph, value: num(snap.rates.xp_per_hour), sub: c ? delta(c.xp_per_hour.delta_pct) : "" },
     { label: T.vehicles, value: num(s.vehicle_kills), sub: t.session.sub.vehiclesLost(num(s.vehicles_lost)) },
     { label: T.teamkills, value: num(s.teamkills), sub: "" },
+    ...(aim ? [{ label: t.session.metricAccuracy, value: pct(aim.session, 1), sub: c?.accuracy ? delta(c.accuracy.delta_pct) : "" }] : []),
     { label: t.session.duration, value: duration(dur), sub: "" },
   ]);
 
@@ -99,7 +110,7 @@
       {:else}
         <table>
           <thead>
-            <tr><th>{t.session.colWeapon}</th><th class="num">{t.session.colKills}</th><th class="num">{t.session.colHs}</th><th class="num">{t.session.colHsr}</th><th class="num">{t.session.colHsrLifetime}</th></tr>
+            <tr><th>{t.session.colWeapon}</th><th class="num">{t.session.colKills}</th><th class="num">{t.session.colHs}</th><th class="num">{t.session.colHsr}</th><th class="num">{t.session.colHsrLifetime}</th><th class="num" title={t.session.accuracyHelp}>{t.session.colAccuracy}</th><th class="num" title={t.session.accuracyHelp}>{t.session.colAccuracyLifetime}</th></tr>
           </thead>
           <tbody>
             {#each snap.weapons as w (w.weapon_id)}
@@ -109,6 +120,8 @@
                 <td class="num">{w.headshots}</td>
                 <td class="num">{pct(w.hsr, 0)}</td>
                 <td class="num muted">{w.lifetime_hsr != null ? pct(w.lifetime_hsr, 0) : "–"}</td>
+                <td class="num" title={w.shots != null ? `${num(w.hits ?? 0)} / ${num(w.shots)}` : t.session.accuracyHelp}>{w.accuracy != null ? pct(w.accuracy, 1) : "–"}</td>
+                <td class="num muted">{w.lifetime_accuracy != null ? pct(w.lifetime_accuracy, 1) : "–"}</td>
               </tr>
             {/each}
           </tbody>
@@ -172,7 +185,7 @@
         <table>
           <thead><tr><th>{t.session.colValue}</th><th class="num">{t.session.colSession}</th><th class="num">{t.session.colLifetime}</th><th class="num">{t.session.colDelta}</th></tr></thead>
           <tbody>
-            {#each [{ l: t.session.metricKd, m: c.kd, f: (v: number) => num(v, 2) }, { l: t.session.metricKpm, m: c.kpm, f: (v: number) => num(v, 2) }, { l: t.session.metricHsr, m: c.hsr, f: (v: number) => pct(v) }, { l: t.session.metricXph, m: c.xp_per_hour, f: (v: number) => num(v) }] as r (r.l)}
+            {#each [{ l: t.session.metricKd, m: c.kd, f: (v: number) => num(v, 2) }, { l: t.session.metricKpm, m: c.kpm, f: (v: number) => num(v, 2) }, { l: t.session.metricHsr, m: c.hsr, f: (v: number) => pct(v) }, { l: t.session.metricXph, m: c.xp_per_hour, f: (v: number) => num(v) }, ...(c.accuracy ? [{ l: t.session.metricAccuracy, m: c.accuracy, f: (v: number) => pct(v, 1) }] : [])] as r (r.l)}
               <tr>
                 <td>{r.l}</td>
                 <td class="num">{r.f(r.m.session)}</td>
@@ -322,7 +335,9 @@
   }
   .secondary {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    /* six tiles, a seventh (accuracy) once Census has shot data */
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: var(--s1);
     margin: var(--s2) 0;
     padding: 12px var(--s2);
@@ -469,6 +484,7 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .secondary {
+      grid-auto-flow: row;
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .cols {

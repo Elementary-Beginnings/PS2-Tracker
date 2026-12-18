@@ -92,6 +92,11 @@ impl SessionFile {
                 n.items.insert(*id, x.clone());
             }
         }
+        for id in session.aim.keys() {
+            if let Some(x) = names.items.get(id) {
+                n.items.insert(*id, x.clone());
+            }
+        }
         for id in session.vehicle_kills_by_type.keys() {
             if let Some(x) = names.vehicles.get(id) {
                 n.vehicles.insert(*id, x.clone());
@@ -102,7 +107,13 @@ impl SessionFile {
             version: FILE_VERSION,
             generator: concat!("ps2-tracker ", env!("CARGO_PKG_VERSION")).into(),
             rates: Some(session.rates(session.ended_at.unwrap_or(session.last_event_at))),
-            session: session.clone(),
+            session: {
+                // the lifetime counters of every weapon are a local working
+                // value only: not exported, not synced (data minimisation)
+                let mut s = session.clone();
+                s.aim_baseline.clear();
+                s
+            },
             names: n,
         }
     }
@@ -165,6 +176,8 @@ impl SessionFile {
         if s.timeline.len() > MAX_ENTRIES
             || s.events.len() > MAX_ENTRIES
             || s.weapons.len() > 10_000
+            || s.aim.len() > crate::aim::MAX_WEAPONS
+            || s.aim_baseline.len() > crate::aim::MAX_WEAPONS
             || s.xp_by_minute.len() > 100_000
             || s.achievements.len() > 10_000
         {
@@ -199,7 +212,8 @@ pub fn from_json(text: &str) -> Result<SessionFile, FileError> {
         if !legacy.starts_with("ps2-tracker") {
             return Err(invalid("not a PS2 Session Tracker file"));
         }
-        let session: Session = serde_json::from_value(v["session"].clone())?;
+        let mut session: Session = serde_json::from_value(v["session"].clone())?;
+        session.aim_baseline.clear();
         return Ok(SessionFile {
             format: FORMAT.into(),
             version: 1,
@@ -209,7 +223,11 @@ pub fn from_json(text: &str) -> Result<SessionFile, FileError> {
             names: Names::default(),
         });
     }
-    Ok(serde_json::from_value(v)?)
+    let mut f: SessionFile = serde_json::from_value(v)?;
+    // a file never brings a baseline (see `SessionFile::new`); one in a
+    // hand-made file would only distort a session that cannot run anymore
+    f.session.aim_baseline.clear();
+    Ok(f)
 }
 
 /// Reads a .json or .xlsx session file (detected by content, not the name).
@@ -382,6 +400,23 @@ pub fn to_xlsx(file: &SessionFile, local: &NameCache) -> Result<Vec<u8>, FileErr
             &f.int,
         ),
         ("Vehicles lost", Cell::Num(s.vehicles_lost.into()), &f.int),
+        (
+            "Shots fired",
+            a.shots
+                .map_or(Cell::Text(String::new()), |c| Cell::Num(c.fired as f64)),
+            &f.int,
+        ),
+        (
+            "Hits",
+            a.shots
+                .map_or(Cell::Text(String::new()), |c| Cell::Num(c.hits as f64)),
+            &f.int,
+        ),
+        (
+            "Accuracy",
+            a.accuracy.map_or(Cell::Text(String::new()), Cell::Num),
+            &f.pct,
+        ),
         ("Data version", Cell::Num(a.data_version.into()), &f.int),
     ];
     {
@@ -509,10 +544,14 @@ pub fn to_xlsx(file: &SessionFile, local: &NameCache) -> Result<Vec<u8>, FileErr
             ("Headshots", &f.int),
             ("HSR", &f.pct),
             ("Deaths by", &f.int),
+            ("Shots fired", &f.int),
+            ("Hits", &f.int),
+            ("Accuracy", &f.pct),
         ],
         a.weapons
             .iter()
             .map(|w| {
+                let opt = |v: Option<f64>| v.map_or(Cell::Text(String::new()), Cell::Num);
                 vec![
                     Cell::Text(w.name.clone()),
                     Cell::Num(w.id.into()),
@@ -520,6 +559,9 @@ pub fn to_xlsx(file: &SessionFile, local: &NameCache) -> Result<Vec<u8>, FileErr
                     Cell::Num(w.headshots.into()),
                     Cell::Num(w.hsr),
                     Cell::Num(w.deaths_by.into()),
+                    opt(w.shots.map(|v| v as f64)),
+                    opt(w.hits.map(|v| v as f64)),
+                    opt(w.accuracy),
                 ]
             })
             .collect(),
@@ -696,6 +738,36 @@ mod tests {
         // names travel with the file
         let c = back.name_cache(&NameCache::default());
         assert_eq!(c.characters[&FOE].0, "Enemy");
+    }
+
+    #[test]
+    fn aim_exported_baseline_not() {
+        use crate::aim::ShotCounts;
+        let mut s = sample();
+        let c = |fired, hits| ShotCounts { fired, hits };
+        s.aim_baseline = BTreeMap::from([(80, c(1000, 300)), (99, c(5, 1))]);
+        s.aim = BTreeMap::from([(80, c(200, 60))]);
+        let f = SessionFile::new(&s, &names());
+        assert!(
+            f.session.aim_baseline.is_empty(),
+            "lifetime counters stay local"
+        );
+        let text = to_json(&f).unwrap();
+        assert!(!text.contains("aim_baseline"));
+        let back = from_json(&text).unwrap();
+        assert_eq!(back.session.aim, s.aim);
+        back.validate(NOW).unwrap();
+        // a hand-made file with a baseline: dropped on reading
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v["session"]["aim_baseline"] = serde_json::json!({"80": {"fired": 1, "hits": 1}});
+        let back = from_json(&v.to_string()).unwrap();
+        assert!(back.session.aim_baseline.is_empty());
+        // the Excel export carries the accuracy
+        let a = crate::analysis::analyse(&back.session, &names());
+        let w = a.weapons.iter().find(|w| w.id == 80).unwrap();
+        assert_eq!((w.shots, w.hits), (Some(200), Some(60)));
+        assert_eq!(a.accuracy, Some(0.3));
+        to_xlsx(&back, &names()).unwrap();
     }
 
     #[test]

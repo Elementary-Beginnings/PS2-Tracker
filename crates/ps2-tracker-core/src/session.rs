@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use crate::aim::ShotCounts;
 use crate::events::{CharacterId, GameEvent, xp};
 
 /// What an event means for the session.
@@ -119,8 +120,9 @@ pub struct FeedEntry {
 /// (only kills/deaths/vehicles in the timeline), 2 = plus support events,
 /// XP per minute, achievements and the opponent's team, 3 = plus the last
 /// server (`world_id`) and continent (`zone_id`), 4 = plus the loadouts
-/// (classes) of both sides of a kill/death and the last own loadout.
-pub const SESSION_DATA_VERSION: u32 = 4;
+/// (classes) of both sides of a kill/death and the last own loadout, 5 = plus
+/// shots fired and hits per weapon ([`Session::aim`]).
+pub const SESSION_DATA_VERSION: u32 = 5;
 
 /// Server and continent of an event of character `me` (`None`: not part of
 /// the event, or 0). Dynamic zones carry an instance in the upper 16 bits of
@@ -245,6 +247,17 @@ pub struct Session {
     /// playtime in the rates).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub paused_secs: i64,
+    /// Shots fired and hits per weapon in this session, from the Census
+    /// counters (see [`crate::aim`]); data version 5. Empty until Census
+    /// answered, and in sessions recorded before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aim: BTreeMap<u32, ShotCounts>,
+    /// Lifetime Census counters at the session start, the baseline of
+    /// [`Session::aim`]. Kept in the local database only so that a session
+    /// restored after a restart keeps its baseline; never exported or synced
+    /// (see `SessionFile::new`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aim_baseline: BTreeMap<u32, ShotCounts>,
     #[serde(skip)]
     killfeed: VecDeque<FeedEntry>,
     #[serde(skip, default)]
@@ -298,6 +311,8 @@ impl Session {
             loadout_id: None,
             paused_at: None,
             paused_secs: 0,
+            aim: BTreeMap::new(),
+            aim_baseline: BTreeMap::new(),
             killfeed: VecDeque::new(),
             config,
         }
@@ -423,6 +438,36 @@ impl Session {
         } else if keep {
             self.events.push(entry);
         }
+    }
+
+    /// Sets the Census counters at the session start, once: a baseline that
+    /// is already there (a session restored or resumed) stays. Returns whether
+    /// it was set.
+    pub fn set_aim_baseline(&mut self, counts: &BTreeMap<u32, ShotCounts>) -> bool {
+        if !self.aim_baseline.is_empty() || counts.is_empty() {
+            return false;
+        }
+        self.aim_baseline = counts.clone();
+        true
+    }
+
+    /// Updates [`Session::aim`] from a newer reading of the Census counters.
+    /// Without a baseline nothing changes. Returns whether the values changed.
+    pub fn update_aim(&mut self, current: &BTreeMap<u32, ShotCounts>) -> bool {
+        if self.aim_baseline.is_empty() {
+            return false;
+        }
+        let next = crate::aim::session_delta(&self.aim_baseline, current);
+        if next == self.aim {
+            return false;
+        }
+        self.aim = next;
+        true
+    }
+
+    /// Shots fired and hits over all weapons of the session.
+    pub fn aim_total(&self) -> ShotCounts {
+        crate::aim::total(self.aim.values())
     }
 
     /// Data version of this session (old data without the field = 1).
@@ -743,12 +788,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn data_version_5_keeps_aim() {
+        use crate::aim::ShotCounts;
+        assert_eq!(SESSION_DATA_VERSION, 5);
+        let mut s = session();
+        let c = |fired, hits| ShotCounts { fired, hits };
+        // no baseline yet: a reading changes nothing
+        assert!(!s.update_aim(&BTreeMap::from([(80, c(100, 30))])));
+        assert!(!s.set_aim_baseline(&BTreeMap::new()));
+        assert!(s.set_aim_baseline(&BTreeMap::from([(80, c(100, 30))])));
+        // the first baseline stays (restored or resumed session)
+        assert!(!s.set_aim_baseline(&BTreeMap::from([(80, c(500, 90))])));
+        assert!(s.update_aim(&BTreeMap::from([(80, c(300, 90)), (81, c(10, 2))])));
+        assert!(!s.update_aim(&BTreeMap::from([(80, c(300, 90)), (81, c(10, 2))])));
+        assert_eq!(s.aim[&80], c(200, 60));
+        assert_eq!(s.aim_total(), c(210, 62));
+        // round trip through the database JSON; old data has no aim
+        let back: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.aim, s.aim);
+        assert_eq!(back.aim_baseline, s.aim_baseline);
+        let mut old = serde_json::to_value(&s).unwrap();
+        let o = old.as_object_mut().unwrap();
+        o.remove("aim");
+        o.remove("aim_baseline");
+        o.insert("data_version".into(), 4.into());
+        let back: Session = serde_json::from_value(old).unwrap();
+        assert!(back.aim.is_empty() && back.aim_total().accuracy().is_none());
+    }
+
     /// Synthetic ESS deaths with loadouts: VS Heavy Assault (20) kills a TR
     /// Medic (11), then dies to an NC MAX (7); a revive tick as Medic (18).
     #[test]
     fn data_version_4_keeps_classes() {
         use crate::classes::{Class, class_of_opt};
-        assert_eq!(SESSION_DATA_VERSION, 4);
         let mut s = session();
         let with = |mut ev: GameEvent, attacker_lo: u32, victim_lo: u32| {
             if let GameEvent::Death(d) = &mut ev {

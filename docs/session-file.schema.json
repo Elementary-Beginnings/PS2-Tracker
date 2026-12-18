@@ -40,7 +40,7 @@
         "started_at": { "type": "integer", "description": "Unix seconds, not before November 2012" },
         "ended_at": { "type": ["integer", "null"] },
         "last_event_at": { "type": "integer" },
-        "data_version": { "type": "integer", "minimum": 0, "maximum": 4, "description": "0/1 = recorded before 0.2.0 (no events, xp_by_minute, achievements, team); 3 = plus world_id/zone_id; 4 = plus loadouts (classes)" },
+        "data_version": { "type": "integer", "minimum": 0, "maximum": 5, "description": "0/1 = recorded before 0.2.0 (no events, xp_by_minute, achievements, team); 3 = plus world_id/zone_id; 4 = plus loadouts (classes); 5 = plus aim (shots fired and hits per weapon)" },
         "world_id": { "type": ["integer", "null"], "description": "last server (Census world_id), data version 3" },
         "zone_id": { "type": ["integer", "null"], "description": "last continent (zone definition, lower 16 bits of zone_id), data version 3" },
         "loadout_id": { "type": ["integer", "null"], "description": "last own loadout (Census loadout_id → class), data version 4" },
@@ -62,6 +62,16 @@
           "additionalProperties": {
             "type": "object",
             "properties": { "kills": { "type": "integer" }, "headshots": { "type": "integer" }, "deaths_by": { "type": "integer" } }
+          }
+        },
+        "aim": {
+          "type": "object",
+          "description": "weapon (item) ID → shots fired and hits in the session, from the Census weapon stats (data version 5); hits can exceed fired for shotguns",
+          "maxProperties": 10000,
+          "additionalProperties": {
+            "type": "object",
+            "required": ["fired", "hits"],
+            "properties": { "fired": { "type": "integer", "minimum": 0 }, "hits": { "type": "integer", "minimum": 0 } }
           }
         },
         "vehicle_kills_by_type": { "type": "object", "additionalProperties": { "type": "integer" } },

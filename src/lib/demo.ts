@@ -198,8 +198,8 @@ export function demoSnapshot(p?: URLSearchParams): Snapshot {
       { timestamp: now - 160, kind: "teamkill", other_id: "6", other_name: "Friend E", weapon_name: "", headshot: false, vehicle_name: "", other_class: "engineer", my_class: "medic" },
     ],
     weapons: [
-      { weapon_id: 1, name: "Weapon 1", kills: 30, headshots: 9, hsr: 0.3, deaths_by: 0, lifetime_kills: 4000, lifetime_hsr: 0.22 },
-      { weapon_id: 2, name: "Weapon 2", kills: 12, headshots: 2, hsr: 0.17, deaths_by: 1, lifetime_kills: null, lifetime_hsr: null },
+      { weapon_id: 1, name: "Weapon 1", kills: 30, headshots: 9, hsr: 0.3, deaths_by: 0, lifetime_kills: 4000, lifetime_hsr: 0.22, shots: 820, hits: 246, accuracy: 0.3, lifetime_accuracy: 0.27 },
+      { weapon_id: 2, name: "Weapon 2", kills: 12, headshots: 2, hsr: 0.17, deaths_by: 1, lifetime_kills: null, lifetime_hsr: null, shots: 410, hits: 98, accuracy: 0.239, lifetime_accuracy: 0.25 },
     ],
     vehicle_kills: [["Vehicle", 2]],
     achievements: [{ id: "streak_5", name: "Warmed Up", description: "5 kills without dying", timestamp: now - 600 }],
@@ -208,6 +208,7 @@ export function demoSnapshot(p?: URLSearchParams): Snapshot {
       kpm: { session: 0.93, lifetime: 0.45, delta_pct: 107 },
       hsr: { session: 0.262, lifetime: 0.18, delta_pct: 46 },
       xp_per_hour: { session: 24600, lifetime: 18000, delta_pct: 37 },
+      accuracy: { session: 0.279, lifetime: 0.265, delta_pct: 5.3 },
       lifetime_kills: 50000,
       lifetime_deaths: 45000,
     },

@@ -234,6 +234,11 @@ export interface WeaponRow {
   deaths_by: number;
   lifetime_kills: number | null;
   lifetime_hsr: number | null;
+  /** Shots fired and hits this session (Census; lag behind while it runs). */
+  shots?: number | null;
+  hits?: number | null;
+  accuracy?: number | null;
+  lifetime_accuracy?: number | null;
 }
 
 export interface Metric {
@@ -247,6 +252,8 @@ export interface Comparison {
   kpm: Metric;
   hsr: Metric;
   xp_per_hour: Metric;
+  /** Hits per shot fired, once Census has shot data for the session. */
+  accuracy?: Metric | null;
   lifetime_kills: number;
   lifetime_deaths: number;
 }
@@ -446,7 +453,18 @@ export interface Analysis {
   stats: SessionStats;
   rates: Rates;
   best_streak: number;
-  weapons: { id: number; name: string; kills: number; headshots: number; hsr: number; deaths_by: number }[];
+  weapons: {
+    id: number;
+    name: string;
+    kills: number;
+    headshots: number;
+    hsr: number;
+    deaths_by: number;
+    /** Shots fired and hits (data version 5). */
+    shots?: number | null;
+    hits?: number | null;
+    accuracy?: number | null;
+  }[];
   vehicles: { id: number; name: string; kills: number }[];
   kills: EventLine[];
   deaths: EventLine[];
@@ -455,6 +473,9 @@ export interface Analysis {
   series: { minute: number; kills: number; deaths: number; headshots: number; xp: number; kd: number; hsr: number }[];
   teams: { team_id: number; kills: number; deaths: number }[];
   classes?: ClassStats;
+  /** Shots fired and hits over all weapons (data version 5). */
+  shots?: { fired: number; hits: number } | null;
+  accuracy?: number | null;
 }
 
 export interface SquadRow {

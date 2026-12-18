@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::achievements::Unlocked;
+use crate::aim::ShotCounts;
 use crate::census::NameCache;
 use crate::classes::{Class, ClassStats, class_of_opt, class_stats};
 use crate::session::{FeedEntry, Outcome, Rates, Session, SessionStats};
@@ -21,6 +22,14 @@ pub struct WeaponLine {
     pub headshots: u32,
     pub hsr: f64,
     pub deaths_by: u32,
+    /// Shots fired and hits in the session (Census, data version 5).
+    #[serde(default)]
+    pub shots: Option<u64>,
+    #[serde(default)]
+    pub hits: Option<u64>,
+    /// Hits per shot fired (can exceed 1 for shotguns, see [`crate::aim`]).
+    #[serde(default)]
+    pub accuracy: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -101,6 +110,13 @@ pub struct Analysis {
     /// Kills/deaths by enemy class and own class use (data version 4).
     #[serde(default)]
     pub classes: ClassStats,
+    /// Shots fired and hits over all weapons (data version 5; `None` without
+    /// Census data for this session).
+    #[serde(default)]
+    pub shots: Option<ShotCounts>,
+    /// Hits per shot fired over all weapons.
+    #[serde(default)]
+    pub accuracy: Option<f64>,
 }
 
 fn char_name(names: &NameCache, id: u64) -> String {
@@ -315,9 +331,42 @@ pub fn analyse(s: &Session, names: &NameCache) -> Analysis {
                 0.0
             },
             deaths_by: w.deaths_by,
+            shots: None,
+            hits: None,
+            accuracy: None,
         })
         .collect();
-    weapons.sort_by(|a, b| b.kills.cmp(&a.kills).then(b.deaths_by.cmp(&a.deaths_by)));
+    for (id, c) in &s.aim {
+        let i = match weapons.iter().position(|w| w.id == *id) {
+            Some(i) => i,
+            None => {
+                // fired, but no kill and no death by it
+                weapons.push(WeaponLine {
+                    id: *id,
+                    name: item(names, *id),
+                    kills: 0,
+                    headshots: 0,
+                    hsr: 0.0,
+                    deaths_by: 0,
+                    shots: None,
+                    hits: None,
+                    accuracy: None,
+                });
+                weapons.len() - 1
+            }
+        };
+        let w = &mut weapons[i];
+        w.shots = Some(c.fired);
+        w.hits = Some(c.hits);
+        w.accuracy = c.accuracy();
+    }
+    weapons.sort_by(|a, b| {
+        b.kills
+            .cmp(&a.kills)
+            .then(b.deaths_by.cmp(&a.deaths_by))
+            .then(b.shots.cmp(&a.shots))
+            .then(a.id.cmp(&b.id))
+    });
     let mut vehicles: Vec<VehicleLine> = s
         .vehicle_kills_by_type
         .iter()
@@ -349,6 +398,8 @@ pub fn analyse(s: &Session, names: &NameCache) -> Analysis {
         series,
         teams: teams.into_values().collect(),
         classes: class_stats(&s.timeline),
+        shots: (!s.aim.is_empty()).then(|| s.aim_total()),
+        accuracy: s.aim_total().accuracy(),
     }
 }
 

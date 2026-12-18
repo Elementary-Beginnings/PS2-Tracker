@@ -5,6 +5,18 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] – 2026-12-18
+
+### Added
+
+- **Accuracy:** hits per shot fired, per weapon and for the session, with the lifetime accuracy next to it – on the live page (weapons table, tile, lifetime comparison), in Analytics (accuracy trend, aim table per weapon with shots per kill, A vs. B) and in the Excel export (Summary and Weapons). The values come from the public Census weapon stats (`characters_weapon_stat`): the counters at the session start are the baseline, read again every 5 minutes and twice after the session ends. Census updates them only when the game saves the stats, so the values lag behind during a session. Session data version 5 (`aim`); the baseline stays local and is neither exported nor synced.
+- **Analytics: filter by own class.** *My class* splits K/D, KPM, HSR and the weapons chart by the class you played at each kill and death (sessions from data version 4).
+
+### Changed
+
+- **Database:** the wait for a lock held by another program (a backup tool, a database browser) is set explicitly to 5 s instead of relying on the library default.
+- **Roadmap** (`docs/roadmap.md`) brought up to date: it still described the state after 0.2.0.
+
 ## [1.4.2] – 2026-12-14
 
 Maintenance release with no change in behaviour.

@@ -1,5 +1,5 @@
 // Browser preview only: synthetic sessions for the Analytics page (no real names or IDs).
-import type { Analysis, SessionSummary } from "./types";
+import type { Analysis, EventLine, SessionSummary } from "./types";
 
 /** Small deterministic random generator so screenshots stay the same. */
 function rng(seed: number) {
@@ -31,9 +31,37 @@ export function demoAnalyses(n = 8): Analysis[] {
     const weapons = WEAPONS.map((name, w) => {
       const wk = Math.max(0, Math.round(kills * [0.45, 0.25, 0.12, 0.08, 0.05, 0.05][w]! * (0.7 + r() * 0.6)));
       const wh = Math.round(wk * (0.1 + r() * 0.3));
-      return { id: w + 1, name, kills: wk, headshots: wh, hsr: wk ? wh / wk : 0, deaths_by: Math.floor(r() * 4) };
+      const shots = Math.round(wk * (18 + r() * 14)) + Math.floor(r() * 60);
+      const hits = Math.round(shots * (0.2 + r() * 0.15));
+      return { id: w + 1, name, kills: wk, headshots: wh, hsr: wk ? wh / wk : 0, deaths_by: Math.floor(r() * 4), shots, hits, accuracy: shots ? hits / shots : null };
     });
+    const fired = weapons.reduce((n, w) => n + w.shots, 0);
+    const hit = weapons.reduce((n, w) => n + w.hits, 0);
     const vs = Math.floor(kills * (0.3 + r() * 0.3));
+    // kill and death lines with the own class (Heavy Assault, else Combat Medic)
+    const haShare = 0.45 + r() * 0.35;
+    const line = (n: number, kind: string, hsRate: number): EventLine => {
+      const ha = r() < haShare;
+      return {
+        t: started + Math.floor(r() * minutes * 60),
+        kind,
+        other_id: String(100 + n),
+        other_name: `Enemy ${n}`,
+        weapon: WEAPONS[Math.min(WEAPONS.length - 1, Math.floor(r() * r() * WEAPONS.length))]!,
+        headshot: r() < hsRate,
+        vehicle: "",
+        team: 1,
+        enemy_class: null,
+        my_class: ha ? "heavy_assault" : "medic",
+      };
+    };
+    const killLines = Array.from({ length: kills }, (_, n) => line(n, "kill", hs / kills));
+    const deathLines = Array.from({ length: deaths }, (_, n) => line(n, "death", 0.2));
+    const own = (["heavy_assault", "medic"] as const).map((c) => {
+      const k = killLines.filter((x) => x.my_class === c).length;
+      const d = deathLines.filter((x) => x.my_class === c).length;
+      return { class: c, kills: k, deaths: d, secs: Math.round(minutes * 60 * (c === "heavy_assault" ? haShare : 1 - haShare)) };
+    });
     return {
       id: i + 1,
       character_id: "1",
@@ -41,7 +69,7 @@ export function demoAnalyses(n = 8): Analysis[] {
       faction_id: i % 3 === 2 ? 2 : 3,
       started_at: started,
       ended_at: started + minutes * 60,
-      data_version: 2,
+      data_version: 5,
       stats: {
         kills, deaths, headshots: hs, teamkills: 0, teamkilled: 0, suicides: Math.floor(r() * 2), revives: Math.floor(r() * 20), revived: Math.floor(r() * 6),
         revived_deaths: Math.floor(r() * 5), assists: Math.floor(r() * 15), xp, vehicle_kills: Math.floor(r() * 4), vehicles_lost: Math.floor(r() * 2),
@@ -51,11 +79,13 @@ export function demoAnalyses(n = 8): Analysis[] {
       best_streak: 3 + Math.floor(r() * 9),
       weapons,
       vehicles: [{ id: 1, name: "Vehicle", kills: 2 }],
-      kills: [],
-      deaths: [],
+      kills: killLines,
+      deaths: deathLines,
       support: [],
       achievements: [],
       series,
+      shots: { fired, hits: hit },
+      accuracy: fired ? hit / fired : null,
       teams: [
         { team_id: 1, kills: vs, deaths: Math.floor(deaths * 0.5) },
         { team_id: i % 3 === 2 ? 3 : 2, kills: kills - vs - 2, deaths: Math.floor(deaths * 0.4) },
@@ -70,7 +100,7 @@ export function demoAnalyses(n = 8): Analysis[] {
           { class: "engineer", kills: Math.round(kills * 0.1), deaths: Math.round(deaths * 0.05) },
           { class: "max", kills: Math.round(kills * 0.04), deaths: Math.round(deaths * 0.05) },
         ],
-        own: [{ class: "heavy_assault", kills, deaths, secs: minutes * 60 }],
+        own,
       },
     } satisfies Analysis;
   });
@@ -88,7 +118,7 @@ export function demoSummaries(list: Analysis[]): SessionSummary[] {
       deaths: a.stats.deaths,
       headshots: a.stats.headshots,
       xp: a.stats.xp,
-      data_version: 2,
+      data_version: a.data_version,
       faction_id: a.faction_id,
     }))
     .reverse();

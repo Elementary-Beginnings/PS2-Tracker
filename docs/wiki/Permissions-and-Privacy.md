@@ -20,7 +20,7 @@ X11/XWayland it reads window titles and classes to recognise the game window.
 
 | Host | Protocol | Purpose | Code |
 |---|---|---|---|
-| `census.daybreakgames.com` | HTTPS (REST) | character search, names of weapons/vehicles, lifetime values; the six official class icons (`/files/ps2/images/static/<id>.png`, once, then cached) | `crates/ps2-tracker-core/src/census.rs` (`CENSUS_BASE`, `static_image`), `class_icons.rs` |
+| `census.daybreakgames.com` | HTTPS (REST) | character search, names of weapons/vehicles, lifetime values, shots fired and hits per weapon; the six official class icons (`/files/ps2/images/static/<id>.png`, once, then cached) | `crates/ps2-tracker-core/src/census.rs` (`CENSUS_BASE`, `static_image`), `class_icons.rs` |
 | `push.planetside2.com` | WSS (WebSocket) | events (kills, deaths, login …) of the own characters and the squad members | `crates/ps2-tracker-core/src/ess.rs` (`ESS_URL`) |
 | `github.com` (release downloads, redirected to GitHub's download host) | HTTPS | **only after opt-in** (“Check for updates on start”) or “Check now”: `latest.json` of the updater, after confirmation the signed file | `src-tauri/tauri.conf.json` (`plugins.updater.endpoints`), `src-tauri/src/update.rs` |
 | `stats.elme.games` | HTTPS | **only after opt-in** (*Settings → Online sync*) and sign-in: sign-in, token refresh, upload of finished sessions of the own characters (see [Online sync](#online-sync-optional)) | `crates/ps2-tracker-core/src/online_sync/` (`DEFAULT_API_BASE`, `api.rs`) |
@@ -99,6 +99,16 @@ sessions the app requests Census `world` or `zone` – only IDs that occurred in
 events, each ID once per program run after a successful answer. The names also go
 into `name_cache` (kinds `world`/`zone`). The session stores only the IDs (data
 version 3).
+
+**Accuracy** (`engine.rs`, `refresh_aim`, `refresh_aim_after_end`; `census.rs`,
+`shot_counts`; `aim.rs`): for your own characters the app requests Census
+`characters_weapon_stat` (only `weapon_fire_count` and `weapon_hit_count`, one
+request) at the session start as part of the lifetime values, every 5 minutes
+while a session runs and twice after it ends. Only the character ID is sent.
+The counters at the start (the baseline, one pair of numbers per weapon) stay in
+the local database with the session; the export, the online sync and an import
+drop them (`sessionfile.rs`, `SessionFile::new`, `from_json`). Exports and the
+online sync contain only the shots and hits of the session (data version 5).
 
 **Classes** (`classes.rs`): the mapping loadout ID → class is a built-in table
 (`crates/ps2-tracker-core/data/loadouts.json`, from the Census collection
