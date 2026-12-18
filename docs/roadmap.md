@@ -1,15 +1,15 @@
 # Roadmap
 
-State after 1.4.2 plus the unreleased changes in `CHANGELOG.md`. Rough effort:
+State after 1.5.0. Rough effort:
 **S** = up to a day, **M** = a few days, **L** = a week or more. What is done is
 in the [changelog](../CHANGELOG.md); this page lists only what is open.
 
 ## Done since the last version of this page (0.2.0)
 
 - Session data versions 3–5: server and continent, classes of both sides of a
-  kill/death, shots fired and hits per weapon (accuracy, unreleased).
+  kill/death, shots fired and hits per weapon (accuracy).
 - Analytics: accuracy trend and aim table per weapon, filter by own class
-  (K/D, KPM, HSR and weapons per class; unreleased).
+  (K/D, KPM, HSR and weapons per class).
 - Squad top 3 in the overlay, continent/server in Squad, side bar and Rich
   Presence.
 - Signed in-app updates: the public key is in `src-tauri/tauri.conf.json`, the
