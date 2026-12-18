@@ -463,6 +463,12 @@ export const en = {
     metrics: { kd: "K/D", kd_revived: "K/D incl. revives", kpm: "KPM", hsr: "HSR %", accuracy: "Accuracy %", xp_per_hour: "XP/h" },
     trendTitle: (m: string) => `${m} over sessions`,
     weaponsTitle: "Weapons (top 10, selected sessions)",
+    weaponsTitleClass: (c: string) => `Weapons as ${c} (top 10, selected sessions)`,
+    myClass: "My class",
+    allClasses: "All classes",
+    notByClass: "Not available per class: only K/D, KPM and HSR can be split by your class.",
+    classHint:
+      "Filtered by your class at the time of each kill and death. K/D, KPM and HSR and the weapons chart count only those; sessions recorded before classes were stored (data version 4) leave a gap. The other charts show whole sessions.",
     progressTitle: "Course of the session",
     progressOf: "Session",
     teamsTitle: "Opponents' factions",

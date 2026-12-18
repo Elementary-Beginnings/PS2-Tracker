@@ -123,7 +123,10 @@ Choose sessions by character and period (up to 50): charts of K/D, K/D incl.
 revives, KPM, HSR, accuracy and XP/h across sessions, weapon comparison, aim
 per weapon (shots, hits, accuracy, HSR and shots per kill over the selected
 sessions, weapons with at least 50 shots), progress of one session, enemy factions (faction colours), enemy classes and session A vs. B
-with differences; dark/light; PNG export per chart. Charts use Chart.js 4
+with differences; dark/light; PNG export per chart. *My class* filters K/D,
+KPM, HSR and the weapons chart by the class you played at each kill and death
+(sessions from data version 4; the other charts and metrics stay whole
+sessions, sessions without classes leave a gap). Charts use Chart.js 4
 (canvas, no `eval`, the CSP stays `script-src 'self'`; loaded only when the page
 is opened).
 

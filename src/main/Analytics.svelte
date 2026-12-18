@@ -4,11 +4,12 @@
   import type { ChartConfiguration } from "chart.js";
   import { t } from "../lib/i18n";
   import { api, errorText, inTauri, on } from "../lib/api";
-  import type { Analysis, SessionSummary } from "../lib/types";
+  import type { Analysis, ClassId, SessionSummary } from "../lib/types";
   import { dateTime, delta, num, pct } from "../lib/format";
   import { ACCENTS, effectiveMode, factionAccent } from "../lib/theme";
   import { demoAnalyses, demoSummaries } from "../lib/demoAnalysis";
   import ChartBox from "../lib/ChartBox.svelte";
+  import { CLASS_METRICS, CLASS_ORDER, classMetric, inClass } from "../lib/classFilter";
 
   let { notify, theme }: { notify: (t: string, e?: boolean) => void; theme: string } = $props();
 
@@ -21,6 +22,8 @@
   let from = $state("");
   let to = $state("");
   let metric = $state<"kd" | "kd_revived" | "kpm" | "hsr" | "accuracy" | "xp_per_hour">("kd");
+  /** Own class filter ("" = all): kills and deaths in that class only. */
+  let myClass = $state<ClassId | "">("");
   let progressId = $state<number | null>(null);
   let aId = $state<number | null>(null);
   let bId = $state<number | null>(null);
@@ -129,8 +132,14 @@
   });
   const legend = $derived({ labels: { color: colors.text, boxWidth: 12 } });
 
-  /** Value of the chosen metric; `null` (a gap) for a session without shot data. */
+  $effect(() => {
+    if (myClass && !CLASS_METRICS.has(metric)) metric = "kd";
+  });
+
+  /** Value of the chosen metric; `null` (a gap) for a session without shot data
+   *  or, with a class filter, without time in that class. */
   function metricValue(a: Analysis): number | null {
+    if (myClass) return classMetric(inClass(a, myClass), metric);
     if (metric === "accuracy") return a.accuracy != null ? a.accuracy * 100 : null;
     if (metric === "hsr") return a.rates.hsr * 100;
     return a.rates[metric];
@@ -158,6 +167,17 @@
 
   const weaponTotals = $derived.by(() => {
     const m = new Map<string, { kills: number; hs: number }>();
+    if (myClass) {
+      for (const a of chosen)
+        for (const k of inClass(a, myClass)?.kills ?? []) {
+          const name = k.weapon || "–";
+          const x = m.get(name) ?? { kills: 0, hs: 0 };
+          x.kills += 1;
+          x.hs += k.headshot ? 1 : 0;
+          m.set(name, x);
+        }
+      return [...m.entries()].sort((a, b) => b[1].kills - a[1].kills).slice(0, 10);
+    }
     for (const a of chosen)
       for (const w of a.weapons) {
         const x = m.get(w.name) ?? { kills: 0, hs: 0 };
@@ -336,14 +356,23 @@
       {#if chosen.length === 0}
         <section class="card"><p class="muted">{t.analytics.selectSome}</p></section>
       {:else}
-        <div class="seg" role="radiogroup" aria-label={t.analytics.metric}>
-          {#each Object.entries(t.analytics.metrics) as [k, l] (k)}
-            <button role="radio" aria-checked={metric === k} class:on={metric === k} onclick={() => (metric = k as typeof metric)}>{l}</button>
-          {/each}
+        <div class="row">
+          <div class="seg" role="radiogroup" aria-label={t.analytics.metric}>
+            {#each Object.entries(t.analytics.metrics) as [k, l] (k)}
+              <button role="radio" aria-checked={metric === k} class:on={metric === k} disabled={!!myClass && !CLASS_METRICS.has(k)} title={myClass && !CLASS_METRICS.has(k) ? t.analytics.notByClass : undefined} onclick={() => (metric = k as typeof metric)}>{l}</button>
+            {/each}
+          </div>
+          <label class="field small">{t.analytics.myClass}
+            <select bind:value={myClass}>
+              <option value="">{t.analytics.allClasses}</option>
+              {#each CLASS_ORDER as c (c)}<option value={c}>{t.classes.names[c]}</option>{/each}
+            </select>
+          </label>
         </div>
+        {#if myClass}<p class="hint small">{t.analytics.classHint}</p>{/if}
         <div class="grid2">
           <ChartBox title={t.analytics.trendTitle(t.analytics.metrics[metric])} config={trend} file={`ps2-trend-${metric}`} {notify} />
-          <ChartBox title={t.analytics.weaponsTitle} config={weaponsChart} file="ps2-weapons" empty={weaponTotals.length === 0} {notify} />
+          <ChartBox title={myClass ? t.analytics.weaponsTitleClass(t.classes.names[myClass] ?? myClass) : t.analytics.weaponsTitle} config={weaponsChart} file="ps2-weapons" empty={weaponTotals.length === 0} {notify} />
           <div class="stack">
             <label class="field small">{t.analytics.progressOf}
               <select bind:value={progressId}>

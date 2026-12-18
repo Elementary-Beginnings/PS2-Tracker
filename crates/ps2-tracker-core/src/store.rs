@@ -76,6 +76,9 @@ impl StoreError {
 /// Current database schema (`PRAGMA user_version`).
 pub const SCHEMA_VERSION: i32 = 4;
 
+/// How long a statement waits for a lock held by another connection.
+pub const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -165,6 +168,11 @@ impl Store {
     }
 
     fn init(conn: Connection) -> Result<Self, StoreError> {
+        // the app holds one connection, but a backup tool or a database
+        // browser can lock the file for a moment: wait instead of failing a
+        // save at once with SQLITE_BUSY. rusqlite sets 5 s on open today;
+        // set explicitly so the behaviour does not hinge on that default.
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.execute_batch(SCHEMA)?;
         Self::migrate(&conn)?;
         Ok(Self {
@@ -827,6 +835,32 @@ mod tests {
         let (again, none) = Store::open_or_recover(&path, 5678).unwrap();
         assert!(none.is_none());
         assert_eq!(again.list_sessions(10, 0).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn waits_for_a_lock_held_elsewhere() {
+        let dir = std::env::temp_dir().join(format!("ps2t-busy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tracker.sqlite3");
+        let st = Store::open(&path).unwrap();
+        let ms: i64 = st
+            .conn()
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ms, BUSY_TIMEOUT.as_millis() as i64);
+        // another connection (a database browser) holds the write lock for a
+        // moment: the save waits for it instead of failing with SQLITE_BUSY
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            other.execute_batch("COMMIT;").unwrap();
+        });
+        let mut s = sample();
+        st.save_session(&mut s).unwrap();
+        release.join().unwrap();
+        drop(st);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
