@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::aim::{self, ShotCounts};
 use crate::events::CharacterId;
 #[cfg(feature = "app")]
 use crate::ratelimit::{Backoff, RateLimiter};
@@ -123,7 +124,10 @@ pub struct LifetimeStats {
     pub facility_defends: u64,
     pub weapon_kills: u64,
     pub weapon_headshots: u64,
-    /// per weapon (item_id): kills, headshots
+    /// Shots fired and hits over all weapons (`characters_weapon_stat`).
+    #[serde(default)]
+    pub shots: ShotCounts,
+    /// per weapon (item_id): kills, headshots, shots fired and hits
     pub weapons: BTreeMap<u32, WeaponLifetime>,
 }
 
@@ -131,6 +135,8 @@ pub struct LifetimeStats {
 pub struct WeaponLifetime {
     pub kills: u64,
     pub headshots: u64,
+    #[serde(default)]
+    pub shots: ShotCounts,
 }
 
 impl LifetimeStats {
@@ -154,6 +160,10 @@ impl LifetimeStats {
         } else {
             0.0
         }
+    }
+    /// Hits per shot fired over all weapons; `None` without shot data.
+    pub fn accuracy(&self) -> Option<f64> {
+        self.shots.accuracy()
     }
     pub fn score_per_hour(&self) -> f64 {
         if self.play_time_secs >= 60 {
@@ -373,7 +383,32 @@ impl CensusClient {
         let kills = self.weapon_stat(id, "weapon_kills").await?;
         let hs = self.weapon_stat(id, "weapon_headshots").await?;
         merge_weapon_stats(&mut out, &kills, &hs);
+        let shots = self.shot_counts(id).await?;
+        merge_shot_counts(&mut out, &shots);
         Ok(out)
+    }
+
+    /// Lifetime shots fired and hits per weapon (`characters_weapon_stat`,
+    /// one request; see [`crate::aim`]).
+    pub async fn shot_counts(
+        &self,
+        id: CharacterId,
+    ) -> Result<BTreeMap<u32, ShotCounts>, CensusError> {
+        let rows = self
+            .get(
+                "characters_weapon_stat",
+                &[
+                    ("character_id", id.to_string()),
+                    (
+                        "stat_name",
+                        format!("{},{}", aim::FIRE_COUNT, aim::HIT_COUNT),
+                    ),
+                    ("c:show", "item_id,stat_name,value".into()),
+                    ("c:limit", "10000".into()),
+                ],
+            )
+            .await?;
+        Ok(aim::parse_shot_counts(&rows))
     }
 
     async fn weapon_stat(&self, id: CharacterId, stat: &str) -> Result<Vec<Value>, CensusError> {
@@ -827,6 +862,14 @@ pub fn merge_weapon_stats(out: &mut LifetimeStats, kills: &[Value], headshots: &
     }
 }
 
+/// Adds shots fired and hits per weapon (see [`aim::parse_shot_counts`]).
+pub fn merge_shot_counts(out: &mut LifetimeStats, shots: &BTreeMap<u32, ShotCounts>) {
+    for (id, c) in shots {
+        out.weapons.entry(*id).or_default().shots = *c;
+    }
+    out.shots = aim::total(shots.values());
+}
+
 /// Name cache so Census is not queried for every event.
 #[derive(Debug, Default)]
 pub struct NameCache {
@@ -1221,9 +1264,31 @@ mod tests {
             l.weapons[&80],
             WeaponLifetime {
                 kills: 500,
-                headshots: 150
+                headshots: 150,
+                shots: ShotCounts::default(),
             }
         );
+        assert_eq!(l.accuracy(), None);
+        let shots = BTreeMap::from([
+            (
+                80,
+                ShotCounts {
+                    fired: 4000,
+                    hits: 1000,
+                },
+            ),
+            (
+                90,
+                ShotCounts {
+                    fired: 1000,
+                    hits: 200,
+                },
+            ),
+        ]);
+        merge_shot_counts(&mut l, &shots);
+        assert_eq!(l.weapons[&80].shots.hits, 1000);
+        assert_eq!(l.weapons[&90].kills, 0);
+        assert!((l.accuracy().unwrap() - 0.24).abs() < 1e-9);
     }
 
     #[test]

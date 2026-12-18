@@ -31,8 +31,12 @@ export function demoAnalyses(n = 8): Analysis[] {
     const weapons = WEAPONS.map((name, w) => {
       const wk = Math.max(0, Math.round(kills * [0.45, 0.25, 0.12, 0.08, 0.05, 0.05][w]! * (0.7 + r() * 0.6)));
       const wh = Math.round(wk * (0.1 + r() * 0.3));
-      return { id: w + 1, name, kills: wk, headshots: wh, hsr: wk ? wh / wk : 0, deaths_by: Math.floor(r() * 4) };
+      const shots = Math.round(wk * (18 + r() * 14)) + Math.floor(r() * 60);
+      const hits = Math.round(shots * (0.2 + r() * 0.15));
+      return { id: w + 1, name, kills: wk, headshots: wh, hsr: wk ? wh / wk : 0, deaths_by: Math.floor(r() * 4), shots, hits, accuracy: shots ? hits / shots : null };
     });
+    const fired = weapons.reduce((n, w) => n + w.shots, 0);
+    const hit = weapons.reduce((n, w) => n + w.hits, 0);
     const vs = Math.floor(kills * (0.3 + r() * 0.3));
     return {
       id: i + 1,
@@ -56,6 +60,8 @@ export function demoAnalyses(n = 8): Analysis[] {
       support: [],
       achievements: [],
       series,
+      shots: { fired, hits: hit },
+      accuracy: fired ? hit / fired : null,
       teams: [
         { team_id: 1, kills: vs, deaths: Math.floor(deaths * 0.5) },
         { team_id: i % 3 === 2 ? 3 : 2, kills: kills - vs - 2, deaths: Math.floor(deaths * 0.4) },

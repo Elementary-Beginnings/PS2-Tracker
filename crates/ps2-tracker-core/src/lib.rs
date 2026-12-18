@@ -12,6 +12,7 @@
 //! export (`sessionfile::to_xlsx`), with the data types they use.
 
 pub mod achievements;
+pub mod aim;
 pub mod analysis;
 #[cfg(feature = "app")]
 pub mod audiofmt;

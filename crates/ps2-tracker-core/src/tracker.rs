@@ -8,7 +8,9 @@ use crate::achievements::{AchievementEngine, RuleSet, Unlocked};
 use crate::census::{LifetimeStats, NameCache};
 use crate::classes::{Class, ClassStats, class_of_opt, class_stats};
 use crate::events::{CharacterId, GameEvent};
-use crate::session::{FeedEntry, Outcome, Rates, Session, SessionConfig, SessionStats};
+use crate::session::{
+    FeedEntry, Outcome, Rates, Session, SessionConfig, SessionStats, WeaponStats,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrackerOutput {
@@ -393,6 +395,16 @@ pub struct WeaponRow {
     pub deaths_by: u32,
     pub lifetime_kills: Option<u64>,
     pub lifetime_hsr: Option<f64>,
+    /// Shots fired and hits in this session (Census; lags behind while the
+    /// session runs, see [`crate::aim`]).
+    #[serde(default)]
+    pub shots: Option<u64>,
+    #[serde(default)]
+    pub hits: Option<u64>,
+    #[serde(default)]
+    pub accuracy: Option<f64>,
+    #[serde(default)]
+    pub lifetime_accuracy: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -420,6 +432,9 @@ pub struct Comparison {
     pub kpm: Metric,
     pub hsr: Metric,
     pub xp_per_hour: Metric,
+    /// Hits per shot fired: session against lifetime, once both are known.
+    #[serde(default)]
+    pub accuracy: Option<Metric>,
     pub lifetime_kills: u64,
     pub lifetime_deaths: u64,
 }
@@ -660,12 +675,20 @@ pub fn snapshot(
     achievements: &[Unlocked],
 ) -> SessionSnapshot {
     let rates = s.rates(now);
-    let mut weapons: Vec<WeaponRow> = s
+    let none = WeaponStats::default();
+    let ids: std::collections::BTreeSet<u32> = s
         .weapons
         .iter()
         .filter(|(_, w)| w.kills > 0)
-        .map(|(id, w)| {
+        .map(|(id, _)| *id)
+        .chain(s.aim.keys().copied())
+        .collect();
+    let mut weapons: Vec<WeaponRow> = ids
+        .into_iter()
+        .map(|id| (id, s.weapons.get(&id).unwrap_or(&none)))
+        .map(|(ref id, w)| {
             let lt = lifetime.and_then(|l| l.weapons.get(id));
+            let aim = s.aim.get(id);
             WeaponRow {
                 weapon_id: *id,
                 name: names
@@ -684,10 +707,19 @@ pub fn snapshot(
                 lifetime_kills: lt.map(|l| l.kills),
                 lifetime_hsr: lt
                     .and_then(|l| (l.kills > 0).then(|| l.headshots as f64 / l.kills as f64)),
+                shots: aim.map(|c| c.fired),
+                hits: aim.map(|c| c.hits),
+                accuracy: aim.and_then(|c| c.accuracy()),
+                lifetime_accuracy: lt.and_then(|l| l.shots.accuracy()),
             }
         })
         .collect();
-    weapons.sort_by(|a, b| b.kills.cmp(&a.kills).then(a.weapon_id.cmp(&b.weapon_id)));
+    weapons.sort_by(|a, b| {
+        b.kills
+            .cmp(&a.kills)
+            .then(b.shots.cmp(&a.shots))
+            .then(a.weapon_id.cmp(&b.weapon_id))
+    });
     let killfeed = s
         .killfeed()
         .rev()
@@ -714,6 +746,11 @@ pub fn snapshot(
         kpm: Metric::new(rates.kpm, l.kpm()),
         hsr: Metric::new(rates.hsr, l.hsr()),
         xp_per_hour: Metric::new(rates.xp_per_hour, l.score_per_hour()),
+        accuracy: s
+            .aim_total()
+            .accuracy()
+            .zip(l.accuracy())
+            .map(|(a, b)| Metric::new(a, b)),
         lifetime_kills: l.kills,
         lifetime_deaths: l.deaths,
     });
@@ -1232,9 +1269,42 @@ mod tests {
         assert_eq!(snap.weapons[0].name, "Gauss SAW");
         let c = snap.comparison.unwrap();
         assert_eq!(c.kd.delta_pct, Some(0.0));
+        assert!(c.accuracy.is_none(), "no shot data yet");
+        assert_eq!(snap.weapons[0].shots, None);
         let json = serde_json::to_string(&snap.killfeed[0]).unwrap();
         assert!(json.contains("\"other_id\":\"99\""));
         assert_eq!(snap.killfeed[0].other_label, "");
+    }
+
+    #[test]
+    fn snapshot_shows_accuracy() {
+        use crate::aim::ShotCounts;
+        let c = |fired, hits| ShotCounts { fired, hits };
+        let mut t = tracker();
+        t.handle(&kill(100));
+        let s = t.session_mut(ME).unwrap();
+        s.set_aim_baseline(&BTreeMap::from([(80, c(1000, 250)), (81, c(10, 1))]));
+        // weapon 81 fired without a kill: listed too
+        s.update_aim(&BTreeMap::from([(80, c(1100, 290)), (81, c(30, 6))]));
+        let mut lt = LifetimeStats::default();
+        crate::census::merge_shot_counts(
+            &mut lt,
+            &BTreeMap::from([(80, c(1100, 290)), (81, c(30, 6))]),
+        );
+        let s = t.session(ME).unwrap();
+        let snap = snapshot(s, true, 160, &NameCache::default(), Some(&lt), &[]);
+        assert_eq!(snap.weapons.len(), 2);
+        let w = &snap.weapons[0];
+        assert_eq!(
+            (w.weapon_id, w.kills, w.shots, w.hits),
+            (80, 1, Some(100), Some(40))
+        );
+        assert_eq!(w.accuracy, Some(0.4));
+        assert!((w.lifetime_accuracy.unwrap() - 290.0 / 1100.0).abs() < 1e-9);
+        assert_eq!((snap.weapons[1].weapon_id, snap.weapons[1].kills), (81, 0));
+        let acc = snap.comparison.unwrap().accuracy.unwrap();
+        assert!((acc.session - 45.0 / 120.0).abs() < 1e-9);
+        assert!((acc.lifetime - 296.0 / 1130.0).abs() < 1e-9);
     }
 
     #[test]

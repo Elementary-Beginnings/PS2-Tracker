@@ -30,6 +30,21 @@
   Sessions before data version 4 have no classes.
 - **Comparison with lifetime values** (`characters_stat_history`,
   `characters_weapon_stat_by_faction`), also per weapon.
+- **Accuracy** (hits per shot fired), per weapon and for the session, next to
+  the lifetime accuracy. The event stream reports no shots, so the values come
+  from the Census weapon stats (`characters_weapon_stat`, `weapon_fire_count`
+  and `weapon_hit_count`): the lifetime counters at the session start are the
+  baseline, the app reads them again every 5 minutes for your own characters
+  and twice after the session ends (after 90 s and 5 min). Census updates the
+  counters only when the game saves your stats, so during a session the values
+  lag behind and catch up after the logout; an ended session gets its final
+  values within a few minutes (online sync uploads the new version).
+  Shotguns count every pellet that hits, so their accuracy can be above 100 %.
+  If the lifetime values could not be loaded at the start, the first later
+  reading becomes the baseline and the shots before it are not counted.
+  Sessions before data version 5 have no accuracy. This is an evaluation after
+  the fact from public stats: the tracker does not read or change anything in
+  the game and offers no aiming aid.
 - **Several characters** (e.g. one per faction); automatic start at login or
   the first event, end at logout or after inactivity. After a logout (or a
   game crash, when the server logs the character out) the session waits
@@ -63,7 +78,7 @@
 
 ## History
 
-Sessions are stored in SQLite (schema version 4, session data version 4; old
+Sessions are stored in SQLite (schema version 4, session data version 5; old
 databases are migrated at startup without removing data; a damaged file is
 moved aside and created anew): list, detail view, export and import. With
 [online sync](Online-Sync) switched on, the list has an *Online* column with
@@ -76,8 +91,9 @@ the upload state of each session, and the detail view has *Upload now* /
 
 *History → Session*:
 
-- **Excel** (.xlsx) with the sheets Summary, Kills, Deaths (with the columns
-  *Enemy class* and *My class*), Classes, Weapons, Vehicles, Revives & Assists,
+- **Excel** (.xlsx) with the sheets Summary (with shots fired, hits and
+  accuracy), Kills, Deaths (with the columns *Enemy class* and *My class*),
+  Classes, Weapons (with shots fired, hits and accuracy), Vehicles, Revives & Assists,
   Achievements and Timeline (series per minute) as real Excel tables with
   number, percent and date formats (UTC).
 - **JSON** in the versioned format `ps2-tracker-session` (schema:
@@ -104,8 +120,9 @@ time is not created twice.
 ## Analytics
 
 Choose sessions by character and period (up to 50): charts of K/D, K/D incl.
-revives, KPM, HSR and XP/h across sessions, weapon comparison, progress of one
-session, enemy factions (faction colours), enemy classes and session A vs. B
+revives, KPM, HSR, accuracy and XP/h across sessions, weapon comparison, aim
+per weapon (shots, hits, accuracy, HSR and shots per kill over the selected
+sessions, weapons with at least 50 shots), progress of one session, enemy factions (faction colours), enemy classes and session A vs. B
 with differences; dark/light; PNG export per chart. Charts use Chart.js 4
 (canvas, no `eval`, the CSP stays `script-src 'self'`; loaded only when the page
 is opened).

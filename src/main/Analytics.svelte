@@ -20,7 +20,7 @@
   let character = $state("");
   let from = $state("");
   let to = $state("");
-  let metric = $state<"kd" | "kd_revived" | "kpm" | "hsr" | "xp_per_hour">("kd");
+  let metric = $state<"kd" | "kd_revived" | "kpm" | "hsr" | "accuracy" | "xp_per_hour">("kd");
   let progressId = $state<number | null>(null);
   let aId = $state<number | null>(null);
   let bId = $state<number | null>(null);
@@ -129,6 +129,13 @@
   });
   const legend = $derived({ labels: { color: colors.text, boxWidth: 12 } });
 
+  /** Value of the chosen metric; `null` (a gap) for a session without shot data. */
+  function metricValue(a: Analysis): number | null {
+    if (metric === "accuracy") return a.accuracy != null ? a.accuracy * 100 : null;
+    if (metric === "hsr") return a.rates.hsr * 100;
+    return a.rates[metric];
+  }
+
   const trend = $derived<ChartConfiguration>({
     type: "line",
     data: {
@@ -136,7 +143,8 @@
       datasets: [
         {
           label: t.analytics.metrics[metric],
-          data: chosen.map((a) => (metric === "hsr" ? a.rates.hsr * 100 : a.rates[metric])),
+          data: chosen.map((a) => metricValue(a)),
+          spanGaps: true,
           borderColor: colors.accent,
           backgroundColor: colors.accent,
           pointBackgroundColor: chosen.map((a) => factionColor(a.faction_id)),
@@ -172,6 +180,23 @@
       scales: { ...axes, y2: { position: "right", ticks: { color: colors.muted }, grid: { display: false }, beginAtZero: true, max: 100 } },
       plugins: { legend },
     },
+  });
+
+  /** Least shots for a weapon in the aim table: fewer say nothing. */
+  const MIN_SHOTS = 50;
+  const aimTotals = $derived.by(() => {
+    const m = new Map<string, { shots: number; hits: number; kills: number; hs: number }>();
+    for (const a of chosen)
+      for (const w of a.weapons) {
+        if (w.shots == null) continue;
+        const x = m.get(w.name) ?? { shots: 0, hits: 0, kills: 0, hs: 0 };
+        x.shots += w.shots;
+        x.hits += w.hits ?? 0;
+        x.kills += w.kills;
+        x.hs += w.headshots;
+        m.set(w.name, x);
+      }
+    return [...m.entries()].filter(([, x]) => x.shots >= MIN_SHOTS).sort((a, b) => b[1].shots - a[1].shots).slice(0, 15);
   });
 
   const progress = $derived(chosen.find((a) => a.id === progressId) ?? null);
@@ -253,6 +278,7 @@
       r(t.analytics.metrics.kd_revived, A.rates.kd_revived, B.rates.kd_revived, (v) => num(v, 2)),
       r(t.analytics.metrics.kpm, A.rates.kpm, B.rates.kpm, (v) => num(v, 2)),
       r(t.analytics.metrics.hsr, A.rates.hsr, B.rates.hsr, (v) => pct(v, 1)),
+      ...(A.accuracy != null && B.accuracy != null ? [r(t.analytics.accuracy, A.accuracy, B.accuracy, (v) => pct(v, 1))] : []),
       r(t.analytics.metrics.xp_per_hour, A.rates.xp_per_hour, B.rates.xp_per_hour, (v) => num(v, 0)),
       r(t.analytics.kills, A.stats.kills, B.stats.kills, (v) => num(v, 0)),
       r(t.analytics.deaths, A.stats.deaths, B.stats.deaths, (v) => num(v, 0), false),
@@ -329,6 +355,33 @@
           <ChartBox title={t.analytics.teamsTitle} config={teamsChart} file="ps2-factions" empty={teamTotals.length === 0} {notify} />
           <ChartBox title={t.analytics.classesTitle} config={classesChart} file="ps2-classes" empty={classTotals.length === 0} {notify} />
         </div>
+        <section class="card">
+          <h3>{t.analytics.aimTitle}</h3>
+          <p class="muted small">{t.analytics.aimIntro}</p>
+          {#if aimTotals.length === 0}
+            <p class="muted">{t.analytics.noAim}</p>
+          {:else}
+            <table class="cmp">
+              <thead>
+                <tr>
+                  <th>{t.analytics.colWeapon}</th><th class="num">{t.analytics.colShots}</th><th class="num">{t.analytics.colHits}</th>
+                  <th class="num">{t.analytics.colAccuracy}</th><th class="num">{t.analytics.colKills}</th><th class="num">{t.analytics.colHsr}</th>
+                  <th class="num">{t.analytics.colShotsPerKill}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each aimTotals as [name, x] (name)}
+                  <tr>
+                    <td>{name}</td><td class="num">{num(x.shots, 0)}</td><td class="num">{num(x.hits, 0)}</td>
+                    <td class="num">{pct(x.hits / x.shots, 1)}</td><td class="num">{num(x.kills, 0)}</td>
+                    <td class="num">{x.kills ? pct(x.hs / x.kills, 1) : "–"}</td>
+                    <td class="num">{x.kills ? num(x.shots / x.kills, 1) : "–"}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+        </section>
         <section class="card">
           <h3>{t.analytics.compareTitle}</h3>
           <div class="row">

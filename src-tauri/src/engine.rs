@@ -1,10 +1,11 @@
 //! Connects ESS, tracker, persistence, name resolution, sounds and UI.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
 use ps2_tracker_core::achievements::RuleSet;
+use ps2_tracker_core::aim::ShotCounts;
 use ps2_tracker_core::ess::{self, EssConfig, EssUpdate};
 use ps2_tracker_core::events::GameEvent;
 use ps2_tracker_core::recursion_mapping;
@@ -506,6 +507,12 @@ pub fn process_outputs(
                     tracing::warn!(error = %e, "session not saved");
                 }
                 crate::sync::session_finished(&st, &s);
+                if let Some(sid) = s.id
+                    && own.contains(&s.character_id)
+                    && !s.aim_baseline.is_empty()
+                {
+                    refresh_aim_after_end(app, sid, s.character_id);
+                }
                 let _ = app.emit("sessions-changed", ());
             }
         }
@@ -642,11 +649,124 @@ pub fn fetch_lifetime(app: &AppHandle, id: CharacterId) {
         match st.census().lifetime(id).await {
             Ok(l) => {
                 let weapons: Vec<u32> = l.weapons.keys().copied().collect();
+                // the lifetime counters at the start are the aim baseline of
+                // the session (kept if the session already has one)
+                let counts: BTreeMap<u32, ShotCounts> = l
+                    .weapons
+                    .iter()
+                    .filter(|(_, w)| w.shots.fired > 0)
+                    .map(|(id, w)| (*id, w.shots))
+                    .collect();
+                {
+                    let mut t = lock(&st.tracker);
+                    if let Some(s) = t.session_mut(id)
+                        && s.set_aim_baseline(&counts)
+                        && let Err(e) = st.store.save_session(s)
+                    {
+                        tracing::warn!(error = %e, "session not saved");
+                    }
+                }
                 lock(&st.lifetime).insert(id, l);
                 emit_snapshot(&app);
                 resolve(&app, weapons, vec![]).await;
             }
             Err(e) => tracing::warn!(error = %e, "lifetime stats not loaded"),
+        }
+    });
+}
+
+/// Ticker periods (5 s each) between two readings of the shot counters of
+/// the running sessions: every 5 minutes.
+const AIM_REFRESH_TICKS: u64 = 60;
+
+/// Seconds after a session end at which the shot counters are read again:
+/// Census updates them only when the game saves the character's stats, which
+/// happens around the logout.
+const AIM_AFTER_END: [u64; 2] = [90, 300];
+
+/// Reads the shot counters (Census `characters_weapon_stat`) of the running
+/// sessions of the user's own characters and updates their aim values.
+fn refresh_aim(app: &AppHandle) {
+    let st = state(app);
+    let ids: Vec<CharacterId> = {
+        let t = lock(&st.tracker);
+        let own: std::collections::HashSet<CharacterId> = t.own_ids().collect();
+        t.active_sessions()
+            .map(|s| s.character_id)
+            .filter(|id| own.contains(id))
+            .collect()
+    };
+    if ids.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let st = state(&app);
+        let census = st.census();
+        let mut changed = false;
+        for id in ids {
+            let counts = match census.shot_counts(id).await {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::debug!(error = %e, "shot counters not loaded");
+                    continue;
+                }
+            };
+            let mut t = lock(&st.tracker);
+            let Some(s) = t.session_mut(id) else { continue };
+            // no baseline yet (lifetime stats failed at the start): this
+            // reading becomes the baseline, shots before it are not counted
+            if s.set_aim_baseline(&counts) || s.update_aim(&counts) {
+                changed = true;
+                if let Err(e) = st.store.save_session(s) {
+                    tracing::warn!(error = %e, "session not saved");
+                }
+            }
+        }
+        if changed {
+            emit_snapshot(&app);
+        }
+    });
+}
+
+/// Reads the shot counters of an ended session again after the logout, when
+/// Census has caught up, and stores the final values (online sync uploads the
+/// new version).
+fn refresh_aim_after_end(app: &AppHandle, session_id: i64, character_id: CharacterId) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut waited = 0;
+        for at in AIM_AFTER_END {
+            tokio::time::sleep(Duration::from_secs(at - waited)).await;
+            waited = at;
+            let st = state(&app);
+            let counts = match st.census().shot_counts(character_id).await {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::debug!(error = %e, "shot counters not loaded");
+                    continue;
+                }
+            };
+            let mut s = match st
+                .store
+                .load_session(session_id, ps2_tracker_core::SessionConfig::default())
+            {
+                Ok(s) => s,
+                Err(e) => {
+                    tracing::debug!(error = %e, "ended session not loaded");
+                    return;
+                }
+            };
+            // a session that was resumed meanwhile is updated by the ticker
+            if s.ended_at.is_none() || s.character_id != character_id || !s.update_aim(&counts) {
+                continue;
+            }
+            if let Err(e) = st.store.save_session(&mut s) {
+                tracing::warn!(error = %e, "session not saved");
+                return;
+            }
+            crate::sync::session_finished(&st, &s);
+            let _ = app.emit("sessions-changed", ());
         }
     });
 }
@@ -879,6 +999,9 @@ pub fn spawn_ticker(app: &AppHandle) {
             if n.is_multiple_of(6) {
                 resolve_feed_names(&app);
                 resolve_locations(&app);
+            }
+            if n.is_multiple_of(AIM_REFRESH_TICKS) {
+                refresh_aim(&app);
             }
             emit_snapshot(&app);
         }
