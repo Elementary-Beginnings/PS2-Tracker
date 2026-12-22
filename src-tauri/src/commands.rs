@@ -158,6 +158,11 @@ pub fn get_session(st: S<'_>, id: i64) -> R<SessionSnapshot> {
 
 #[tauri::command]
 pub fn delete_session(app: AppHandle, st: S<'_>, id: i64) -> R<()> {
+    // saving only updates the row of a session: without it everything played
+    // until the end would be lost without a word
+    if lock(&st.tracker).is_running(id) {
+        return Err("this session is still running – end it first, then delete it".into());
+    }
     st.store.delete_session(id).map_err(e)?;
     let _ = app.emit("sessions-changed", ());
     Ok(())

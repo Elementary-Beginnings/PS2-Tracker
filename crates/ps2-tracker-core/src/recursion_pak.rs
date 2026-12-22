@@ -25,6 +25,17 @@ use crate::{nrbf, sharpser};
 
 /// Upper limit for a binary `.rtst_vpk` (embedded sounds).
 pub const MAX_PAK_BYTES: u64 = 256 * 1024 * 1024;
+/// Upper limit for the data taken out of an object graph. Objects can be shared
+/// there: a small file can refer to the same data any number of times. Three
+/// times the file, because an embedded file is met more than once (as a pair
+/// of the dictionary and as an object).
+const MAX_COPIED_BYTES: usize = 3 * MAX_PAK_BYTES as usize;
+/// Counted for every visited reference or copied text besides its length.
+const VISIT_COST: usize = 64;
+/// Values looked at below one entry for [`PakEntry::refs`].
+const MAX_REF_VISITS: usize = 20_000;
+/// Longest text kept in [`PakEntry::refs`] (they name files).
+const MAX_REF_LEN: usize = 4096;
 /// Upper limit for one embedded file.
 pub const MAX_EMBEDDED_BYTES: usize = 32 * 1024 * 1024;
 /// Name of the background image in a pack folder (convention of the packs).
@@ -196,7 +207,7 @@ pub fn read(data: &[u8]) -> Result<PakContent, PackError> {
         Variant::SharpSerializer => {
             let doc =
                 sharpser::parse(data, MAX_EMBEDDED_BYTES).map_err(|e| invalid(e.to_string()))?;
-            from_doc(&doc)
+            from_doc(&doc)?
         }
         Variant::BinaryFormatter => {
             let g = nrbf::parse(
@@ -208,7 +219,7 @@ pub fn read(data: &[u8]) -> Result<PakContent, PackError> {
                 },
             )
             .map_err(|e| invalid(e.to_string()))?;
-            from_doc(&crate::pakdoc::from_nrbf(&g))
+            from_doc(&crate::pakdoc::from_nrbf(&g))?
         }
         Variant::Protobuf => from_protobuf(data)?,
     };
@@ -245,10 +256,28 @@ fn is_achievement(doc: &Doc, n: &Node) -> bool {
             || (doc.field(n, "sounds").is_some() && doc.field(n, "soundEnabled").is_some()))
 }
 
+/// What may still be copied out of a graph, see [`MAX_COPIED_BYTES`].
+struct Budget(usize);
+
+impl Budget {
+    /// Takes `VISIT_COST` plus `bytes`; false once the budget is used up.
+    fn spend(&mut self, bytes: usize) -> bool {
+        self.0 = self.0.saturating_sub(bytes.saturating_add(VISIT_COST));
+        self.0 > 0
+    }
+}
+
 /// Mapping for the object based variants (SharpSerializer, BinaryFormatter).
-fn from_doc(doc: &Doc) -> PakContent {
+fn from_doc(doc: &Doc) -> Result<PakContent, PackError> {
+    from_doc_within(doc, Budget(MAX_COPIED_BYTES))
+}
+
+fn from_doc_within(doc: &Doc, mut budget: Budget) -> Result<PakContent, PackError> {
     let mut c = PakContent::default();
     doc.walk(|n, map_key| {
+        if budget.0 == 0 {
+            return;
+        }
         // component information (name/author/description)
         if c.name.is_empty()
             && let Node::Obj { ty, .. } = n
@@ -261,6 +290,7 @@ fn from_doc(doc: &Doc) -> PakContent {
             if let Some(img) = doc.field(n, "sampleImage").map(|v| doc.resolve(v))
                 && let Node::Bytes(b) = img
                 && is_png(b)
+                && budget.spend(b.len())
             {
                 c.images.push(("sampleImage.png".into(), b.clone()));
             }
@@ -290,10 +320,15 @@ fn from_doc(doc: &Doc) -> PakContent {
             });
             if let Some(list) = list {
                 for s in doc.list(list) {
-                    sounds.push(PakSound {
+                    let sound = PakSound {
                         embedded: str_field(doc, s, &["pakSoundFile"]).filter(|x| !x.is_empty()),
                         loose: str_field(doc, s, &["soundFile"]).filter(|x| !is_default(x)),
-                    });
+                    };
+                    let len = |x: &Option<String>| x.as_ref().map_or(0, String::len);
+                    if !budget.spend(len(&sound.embedded) + len(&sound.loose)) {
+                        return;
+                    }
+                    sounds.push(sound);
                 }
             }
             // the `sounds` list (dynamicSounds) and the single path both count;
@@ -307,7 +342,8 @@ fn from_doc(doc: &Doc) -> PakContent {
                 sounds.push(single);
             }
             let mut refs = Vec::new();
-            subtree_texts(doc, n, 0, &mut refs);
+            let mut visits = MAX_REF_VISITS;
+            subtree_texts(doc, n, 0, &mut visits, &mut budget, &mut refs);
             c.entries.push(PakEntry {
                 key,
                 sounds,
@@ -318,14 +354,21 @@ fn from_doc(doc: &Doc) -> PakContent {
             });
         }
         // embedded data: name → bytes pairs
+        let pairs = doc.pairs(n);
+        if !budget.spend(pairs.len().saturating_mul(VISIT_COST)) {
+            return;
+        }
         let mut add = |name: &str, data: &[u8]| {
+            if !budget.spend(name.len() + data.len()) {
+                return;
+            }
             let name = text(name);
             if is_png(data) {
                 c.images.push((blob_key(&name), data.to_vec()));
             }
             c.blobs.insert(blob_key(&name), data.to_vec());
         };
-        for (k, v) in doc.pairs(n) {
+        for (k, v) in pairs {
             if let (Some(k), Node::Bytes(b)) = (doc.str(k), v) {
                 add(k, b);
             }
@@ -351,26 +394,44 @@ fn from_doc(doc: &Doc) -> PakContent {
             }
         }
     });
-    c
+    if budget.0 == 0 {
+        return Err(invalid("the pack refers to too much data"));
+    }
+    Ok(c)
 }
 
-/// All texts below `n` (depth first, in file order, bounded).
-fn subtree_texts(doc: &Doc, n: &Node, depth: usize, out: &mut Vec<String>) {
-    if depth > 8 || out.len() > 256 {
+/// All texts below `n` (depth first, in file order, bounded by the depth, the
+/// number of texts and the `visits` left).
+fn subtree_texts(
+    doc: &Doc,
+    n: &Node,
+    depth: usize,
+    visits: &mut usize,
+    budget: &mut Budget,
+    out: &mut Vec<String>,
+) {
+    if depth > 8 || out.len() > 256 || *visits == 0 || !budget.spend(0) {
         return;
     }
+    *visits -= 1;
     match doc.resolve(n) {
-        Node::Str(s) => out.push(text(s)),
-        Node::List(v) => v.iter().for_each(|x| subtree_texts(doc, x, depth + 1, out)),
+        Node::Str(s) => {
+            if s.len() <= MAX_REF_LEN && budget.spend(s.len()) {
+                out.push(text(s));
+            }
+        }
+        Node::List(v) => v
+            .iter()
+            .for_each(|x| subtree_texts(doc, x, depth + 1, visits, budget, out)),
         Node::Map(v) => {
             for (k, x) in v {
-                subtree_texts(doc, k, depth + 1, out);
-                subtree_texts(doc, x, depth + 1, out);
+                subtree_texts(doc, k, depth + 1, visits, budget, out);
+                subtree_texts(doc, x, depth + 1, visits, budget, out);
             }
         }
         Node::Obj { fields, .. } => fields
             .iter()
-            .for_each(|(_, x)| subtree_texts(doc, x, depth + 1, out)),
+            .for_each(|(_, x)| subtree_texts(doc, x, depth + 1, visits, budget, out)),
         _ => {}
     }
 }
@@ -1123,7 +1184,7 @@ mod tests {
             ]),
             targets: HashMap::new(),
         };
-        let c = from_doc(&doc);
+        let c = from_doc(&doc).unwrap();
         assert_eq!(c.entries.len(), 3);
         assert_eq!(c.blobs.len(), 6);
         let dir = std::env::temp_dir().join(format!("ps2t-pakrefs-{}", std::process::id()));
@@ -1186,7 +1247,7 @@ mod tests {
             )]),
             targets: HashMap::new(),
         };
-        let c = from_doc(&doc);
+        let c = from_doc(&doc).unwrap();
         let dir = std::env::temp_dir().join(format!("ps2t-pakloose-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sounds")).unwrap();
@@ -1252,5 +1313,72 @@ mod tests {
         assert!(is_foreign_absolute(r"\\server\share\a.ogg"));
         assert!(is_foreign_absolute("/home/x/a.ogg"));
         assert!(!is_foreign_absolute(r".\Pack\a.ogg"));
+    }
+
+    /// Objects of a pack can refer to each other in circles; reading them ends.
+    #[test]
+    fn circular_references_end() {
+        use crate::nrbf::writer::W;
+        let mut w = W::new();
+        // an entry whose sound list is an object that contains itself
+        w.class(
+            1,
+            "Entry",
+            &[("Key", 1, 0), ("fileSoundPath", 1, 0), ("sounds", 2, 0)],
+            0,
+        );
+        w.string(2, "HEAD_SHOT");
+        w.string(3, "default");
+        w.class(4, "List", &[("_items", 2, 0)], 0);
+        w.reference(4);
+        w.end();
+        let c = read(&w.buf).unwrap();
+        assert_eq!(c.entries.len(), 1);
+        assert!(c.entries[0].sounds.is_empty());
+    }
+
+    /// Many names for one embedded file: the data is only read once from the
+    /// file, so copies of it are limited.
+    #[test]
+    fn shared_data_is_not_multiplied_without_limit() {
+        let n = 2000;
+        let data = vec![b'O'; 64 * 1024];
+        let mut targets = HashMap::from([(1, Node::Bytes(data))]);
+        let pairs = (0..n)
+            .map(|i| (s(&format!("s{i}.ogg")), Node::Ref(1)))
+            .collect();
+        targets.insert(2, Node::Map(pairs));
+        let doc = Doc {
+            root: Node::Ref(2),
+            targets,
+        };
+        let e = from_doc_within(&doc, Budget(10 * 1024 * 1024))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("too much data"), "{e}");
+    }
+
+    /// Lists of references to the same list grow with every level.
+    #[test]
+    fn nested_shared_lists_end() {
+        let mut targets = HashMap::new();
+        for level in 1..=9i64 {
+            let below = if level == 9 {
+                Node::Null
+            } else {
+                Node::Ref(level + 1)
+            };
+            targets.insert(level, Node::List(vec![below; 1000]));
+        }
+        let doc = Doc {
+            root: obj(vec![
+                ("Key", s("HEAD_SHOT")),
+                ("fileSoundPath", s("a.ogg")),
+                ("other", Node::Ref(1)),
+            ]),
+            targets,
+        };
+        let c = from_doc(&doc).unwrap();
+        assert_eq!(c.entries.len(), 1);
     }
 }

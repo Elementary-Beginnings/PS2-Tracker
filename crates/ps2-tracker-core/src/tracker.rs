@@ -171,6 +171,11 @@ impl Tracker {
         self.active.values().map(|(s, _)| s)
     }
 
+    /// Is this stored session (database ID) still running or paused?
+    pub fn is_running(&self, session_id: i64) -> bool {
+        self.active_sessions().any(|s| s.id == Some(session_id))
+    }
+
     pub fn session_mut(&mut self, id: CharacterId) -> Option<&mut Session> {
         self.active.get_mut(&id).map(|(s, _)| s)
     }
@@ -1344,5 +1349,17 @@ mod tests {
             (r.other_name.as_str(), r.other_label.as_str()),
             ("Late", "")
         );
+    }
+
+    #[test]
+    fn stored_session_counts_as_running_until_it_ends() {
+        let mut t = tracker();
+        t.handle(&kill(100));
+        assert!(!t.is_running(7), "not stored yet");
+        t.session_mut(ME).unwrap().id = Some(7);
+        assert!(t.is_running(7));
+        assert!(!t.is_running(8));
+        t.stop(ME, 200).unwrap();
+        assert!(!t.is_running(7));
     }
 }

@@ -228,12 +228,20 @@ impl SyncWorker {
             i.settings = settings;
             i.own = own;
         }
-        self.changed();
+        self.wake_up();
     }
 
+    /// The status or the queue changed: tells the UI.
     fn changed(&self) {
-        self.wake.notify_one();
         (self.deps.on_change)();
+    }
+
+    /// There may be something to do now (queued by the user or a session end,
+    /// new settings, a sign-in): wakes the background loop as well. Results of
+    /// the loop itself must not do that, or a failed pass repeats at once.
+    fn wake_up(&self) {
+        self.wake.notify_one();
+        self.changed();
     }
 
     pub fn status(&self) -> SyncStatus {
@@ -309,7 +317,7 @@ impl SyncWorker {
         match self.deps.store.sync_enqueue(session_id, now) {
             Ok(q) => {
                 if q {
-                    self.changed();
+                    self.wake_up();
                 }
                 q
             }
@@ -339,7 +347,7 @@ impl SyncWorker {
             .store
             .sync_enqueue(session_id, now)
             .map_err(|e| e.to_string())?;
-        self.changed();
+        self.wake_up();
         Ok(())
     }
 
@@ -365,7 +373,7 @@ impl SyncWorker {
             .store
             .sync_enqueue_missing(&ids, now)
             .map_err(|e| e.to_string())?;
-        self.changed();
+        self.wake_up();
         Ok(n)
     }
 
@@ -620,6 +628,7 @@ impl SyncWorker {
         if due.is_empty() {
             return 0;
         }
+        let epoch = lock(&self.inner).epoch;
         // the token and the client of the same server
         let (mut token, api) = match self.access_token(now).await {
             Ok(t) => t,
@@ -646,6 +655,14 @@ impl SyncWorker {
         for d in due {
             let check = {
                 let i = lock(&self.inner);
+                // switched off, signed out or another server meanwhile: the
+                // rest of the pass is not sent
+                if !i.settings.enabled
+                    || i.epoch != epoch
+                    || !matches!(i.auth, Auth::Stored | Auth::Active { .. })
+                {
+                    return attempts;
+                }
                 Self::may_upload(&i, d.character_id)
             };
             let attempt = match check {
@@ -785,12 +802,16 @@ impl SyncWorker {
     }
 
     /// Background loop: a pass now, then whenever something was queued or
-    /// the next entry is due (at most a minute apart).
+    /// the next entry is due (at most a minute apart). Entries that are still
+    /// due after a pass could not be sent (no connection, server switched off,
+    /// limit reached): they wait the full minute.
     pub async fn run(self: Arc<Self>, now: fn() -> i64) {
         loop {
-            self.step(now()).await;
+            let attempts = self.step(now()).await;
             let wait = match self.deps.store.sync_next_due() {
-                Ok(Some(t)) => (t - now()).clamp(1, IDLE_SECS),
+                Ok(Some(t)) if t > now() || attempts >= PASS_LIMIT as usize => {
+                    (t - now()).clamp(1, IDLE_SECS)
+                }
                 _ => IDLE_SECS,
             };
             tokio::select! {
@@ -827,7 +848,7 @@ impl SyncWorker {
                 i.last_error = Some(e.clone());
             }
         }
-        self.changed();
+        self.wake_up();
         r.map(|()| self.status())
     }
 
@@ -903,6 +924,9 @@ impl SyncWorker {
     /// Signs out: revokes the sign-in on the server (best effort) and
     /// deletes the keyring entry.
     pub async fn logout(&self) -> Result<SyncStatus, String> {
+        // a refresh that is still running stores its new token first; without
+        // waiting for it, that token would bring the sign-in back
+        let _guard = self.refresh_lock.lock().await;
         // the refresh token goes back only to the server it belongs to
         let (api, secret, _) = self.target();
         let stored = blocking(move || secret.get()).await;
@@ -2000,5 +2024,119 @@ mod tests {
         let st = w.status();
         assert!(!st.signed_in);
         assert!(!st.default_api);
+    }
+
+    /// While the server is not reachable or answers 503, a waiting session is
+    /// tried again about once a minute, not in a tight loop.
+    #[tokio::test]
+    async fn unavailable_server_is_not_asked_in_a_loop() {
+        for refresh_works in [false, true] {
+            let srv = start(Arc::new(move |r: &Request| match r.path.as_str() {
+                "/auth/refresh" if refresh_works => Response::json(200, auth("acc-1", "ref-1")),
+                "/characters" => Response::empty(404),
+                _ => Response::json(503, json!({"error": "unavailable"})),
+            }))
+            .await;
+            let r = rig(&srv.base, MemorySecret::default(), no_browser());
+            r.secret.set("ref-0").unwrap();
+            let id = ended_session(&r.store, ME, T0 - 3000);
+            r.store.sync_enqueue(id, T0).unwrap();
+            let task = tokio::spawn(r.worker.clone().run(t0));
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            let n = srv.requests().len();
+            let expected = if refresh_works { 3 } else { 1 };
+            assert_eq!(n, expected, "requests (refresh works: {refresh_works})");
+            // "Upload now" does not wait for the minute
+            r.worker.upload_now(id, T0).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(srv.requests().len(), n + 1);
+            task.abort();
+        }
+    }
+
+    /// Switching the sync off or signing out during a pass stops it: the
+    /// sessions still waiting are not sent.
+    #[tokio::test]
+    async fn pass_stops_when_switched_off_or_signed_out() {
+        for sign_out in [false, true] {
+            let slot: Arc<OnceLock<Arc<SyncWorker>>> = Arc::default();
+            let s2 = slot.clone();
+            let srv = start(Arc::new(move |r: &Request| {
+                match (r.method.as_str(), r.path.as_str()) {
+                    ("POST", "/auth/refresh") => Response::json(200, auth("acc-1", "ref-1")),
+                    ("PUT", _) => {
+                        // the user acts while the first upload is running
+                        let w = s2.get().unwrap();
+                        if sign_out {
+                            lock(&w.inner).auth = Auth::SignedOut;
+                        } else {
+                            let off = SyncSettings {
+                                enabled: false,
+                                ..w.inner_settings()
+                            };
+                            w.configure(off, HashSet::from([ME]));
+                        }
+                        Response::json(201, json!({}))
+                    }
+                    _ => Response::empty(404),
+                }
+            }))
+            .await;
+            let r = rig(&srv.base, MemorySecret::default(), no_browser());
+            slot.set(r.worker.clone()).ok().unwrap();
+            r.secret.set("ref-0").unwrap();
+            for i in 0..3 {
+                let id = ended_session(&r.store, ME, T0 - 3000 - i * 1000);
+                r.store.sync_enqueue(id, T0).unwrap();
+            }
+            assert_eq!(r.worker.step(T0).await, 1);
+            let puts = srv.requests().iter().filter(|r| r.method == "PUT").count();
+            assert_eq!(puts, 1, "sign out: {sign_out}");
+            assert_eq!(r.store.sync_counts().unwrap().queued, 2);
+        }
+    }
+
+    /// "Sign out" while a token refresh is running: the new refresh token
+    /// must not bring the sign-in back.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sign_out_during_a_refresh_stays_signed_out() {
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (started_tx, go_rx) = (Mutex::new(started_tx), Mutex::new(go_rx));
+        let srv = start(Arc::new(move |r: &Request| match r.path.as_str() {
+            "/auth/refresh" => {
+                lock(&started_tx).send(()).unwrap();
+                let _ = lock(&go_rx).recv_timeout(Duration::from_secs(5));
+                Response::json(200, auth("acc-1", "ref-1"))
+            }
+            "/auth/logout" => Response::empty(204),
+            _ => Response::empty(404),
+        }))
+        .await;
+        let r = rig(&srv.base, MemorySecret::default(), no_browser());
+        r.secret.set("ref-0").unwrap();
+        let w = r.worker.clone();
+        let refresh = tokio::spawn(async move { w.load_characters(T0).await });
+        tokio::task::spawn_blocking(move || started_rx.recv_timeout(Duration::from_secs(5)))
+            .await
+            .unwrap()
+            .unwrap();
+        let w = r.worker.clone();
+        let mut logout = tokio::spawn(async move { w.logout().await.map(|_| ()) });
+        let done = tokio::time::timeout(Duration::from_millis(500), &mut logout).await;
+        go_tx.send(()).unwrap();
+        if done.is_err() {
+            logout.await.unwrap().unwrap();
+        }
+        let _ = refresh.await.unwrap();
+        assert_eq!(r.secret.get().unwrap(), None);
+        assert!(!r.worker.status().signed_in);
+        // the token that is valid now was the one revoked
+        let revoked = srv
+            .requests()
+            .into_iter()
+            .find(|r| r.path == "/auth/logout")
+            .unwrap();
+        assert!(revoked.body.contains("ref-1"), "{}", revoked.body);
     }
 }

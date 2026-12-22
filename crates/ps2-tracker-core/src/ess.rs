@@ -189,9 +189,13 @@ async fn session(
     tx: &mpsc::Sender<EssUpdate>,
     mut characters: watch::Receiver<Vec<CharacterId>>,
 ) -> String {
-    let (mut ws, _) = match tokio_tungstenite::connect_async(cfg.endpoint()).await {
-        Ok(x) => x,
-        Err(e) => return format!("connection failed: {e}"),
+    // the time limit covers the TLS and WebSocket handshake as well: a server
+    // that accepts the connection and then stays silent would block it forever
+    let connect = tokio_tungstenite::connect_async(cfg.endpoint());
+    let (mut ws, _) = match tokio::time::timeout(cfg.idle_timeout, connect).await {
+        Ok(Ok(x)) => x,
+        Ok(Err(e)) => return format!("connection failed: {e}"),
+        Err(_) => return "no answer to the connection attempt within the time limit".into(),
     };
     // the current list, not the one from the start of the task
     let mut current = characters.borrow_and_update().clone();
@@ -374,5 +378,31 @@ mod tests {
         }
         stop_tx.send(true).unwrap();
         task.await.unwrap();
+    }
+
+    /// A server that accepts the connection but never answers the handshake
+    /// (or a network that drops in the middle of it) must not stop the
+    /// tracking for good: the attempt ends and is repeated.
+    #[tokio::test]
+    async fn silent_server_during_the_handshake_is_retried() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((s, _)) = listener.accept().await {
+                open.push(s);
+            }
+        });
+        let mut cfg = EssConfig::new("x", vec![1]);
+        cfg.url = format!("ws://{addr}/streaming");
+        cfg.idle_timeout = Duration::from_millis(200);
+        let (tx, mut rx) = mpsc::channel(4);
+        let (_stop_tx, stop_rx) = watch::channel(false);
+        let (_chars_tx, chars_rx) = watch::channel(vec![1]);
+        tokio::spawn(run(cfg, tx, stop_rx, chars_rx));
+        let u = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("the attempt ends");
+        assert!(matches!(u, Some(EssUpdate::Disconnected { .. })), "{u:?}");
     }
 }

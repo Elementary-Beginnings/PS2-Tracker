@@ -24,7 +24,8 @@ pub struct Limits {
     pub max_records: usize,
     pub max_depth: usize,
     pub max_members: usize,
-    /// Elements of all arrays together (null runs are cheap to encode).
+    /// Elements of all arrays and members of all class instances together
+    /// (null runs and repeated classes are cheap to encode).
     pub max_elements: usize,
 }
 
@@ -151,6 +152,8 @@ struct Reader<'a> {
     limits: Limits,
     records: usize,
     elements: usize,
+    /// Bytes of class and member names copied into the objects.
+    name_bytes: usize,
     metas: HashMap<i32, ClassMeta>,
     graph: Graph,
 }
@@ -168,6 +171,7 @@ pub fn parse(data: &[u8], limits: Limits) -> Result<Graph, NrbfError> {
         limits,
         records: 0,
         elements: 0,
+        name_bytes: 0,
         metas: HashMap::new(),
         graph: Graph::default(),
     };
@@ -352,6 +356,12 @@ impl<'a> Reader<'a> {
         meta: ClassMeta,
         depth: usize,
     ) -> Result<Value, NrbfError> {
+        self.count_elements(meta.members.len())?;
+        let names: usize = meta.members.iter().map(String::len).sum();
+        self.name_bytes = self.name_bytes.saturating_add(meta.name.len() + names);
+        if self.name_bytes > self.limits.max_total {
+            return Err(self.err("too much text in member names"));
+        }
         let mut members = Vec::with_capacity(meta.members.len().min(64));
         let mut nulls = 0usize;
         for (i, name) in meta.members.iter().enumerate() {
@@ -386,11 +396,16 @@ impl<'a> Reader<'a> {
         )
     }
 
-    fn elements(&mut self, n: usize, depth: usize) -> Result<Vec<Value>, NrbfError> {
-        self.elements += n;
+    fn count_elements(&mut self, n: usize) -> Result<(), NrbfError> {
+        self.elements = self.elements.saturating_add(n);
         if self.elements > self.limits.max_elements {
-            return Err(self.err("too many array elements"));
+            return Err(self.err("too many array elements or members"));
         }
+        Ok(())
+    }
+
+    fn elements(&mut self, n: usize, depth: usize) -> Result<Vec<Value>, NrbfError> {
+        self.count_elements(n)?;
         let mut out = Vec::with_capacity(n.min(4096));
         while out.len() < n {
             match self.record(depth + 1)? {
@@ -523,6 +538,7 @@ impl<'a> Reader<'a> {
             }
             return Ok(Object::Bytes(self.take(n)?.to_vec()));
         }
+        self.count_elements(n)?;
         Ok(Object::Array(
             (0..n)
                 .map(|_| self.primitive(p))
@@ -793,5 +809,79 @@ mod tests {
             }
         }
         assert!(ok > 0);
+    }
+
+    /// Class instances and null runs are cheap to encode: their members count
+    /// towards the limits like array elements.
+    #[test]
+    fn repeated_class_instances_are_limited() {
+        let names: Vec<String> = (0..4000).map(|i| format!("m{i}")).collect();
+        let members: Vec<(&str, u8, u8)> = names.iter().map(|n| (n.as_str(), 2, 0)).collect();
+        let mut w = W::new();
+        let nulls = |w: &mut W, n: i32| {
+            w.u8(14);
+            w.i32(n);
+        };
+        w.class(1, "Big", &members, 0);
+        nulls(&mut w, 4000);
+        for id in 2..400 {
+            w.class_with_id(id, 1);
+            nulls(&mut w, 4000);
+        }
+        w.end();
+        assert!(w.buf.len() < 60_000);
+        let err = parse(&w.buf, Limits::default()).unwrap_err();
+        assert!(err.to_string().contains("too many"), "{err}");
+
+        // one long member name, repeated
+        let long = "x".repeat(1000);
+        let mut w = W::new();
+        w.class(1, "Long", &[(long.as_str(), 2, 0)], 0);
+        w.null();
+        for id in 2..400 {
+            w.class_with_id(id, 1);
+            w.null();
+        }
+        w.end();
+        let limits = Limits {
+            max_total: 100_000,
+            ..Default::default()
+        };
+        assert!(w.buf.len() < limits.max_total);
+        let err = parse(&w.buf, limits).unwrap_err();
+        assert!(err.to_string().contains("too much"), "{err}");
+    }
+
+    #[test]
+    fn every_array_counts_towards_the_element_limit() {
+        // Boolean[] (one byte per element in the file)
+        let mut w = W::new();
+        w.u8(15);
+        w.i32(1);
+        w.i32(1_000_001);
+        w.u8(1);
+        w.buf.resize(w.buf.len() + 1_000_001, 0);
+        w.end();
+        let err = parse(&w.buf, Limits::default()).unwrap_err();
+        assert!(err.to_string().contains("too many array elements"), "{err}");
+
+        // lengths whose product is just below usize::MAX must not wrap the
+        // counter around (2^64 - 16)
+        let dims = [8, 1_126_575_450, 2_046_771_931];
+        let mut w = W::new();
+        w.object_array(2, 100_000);
+        w.u8(14);
+        w.i32(100_000);
+        w.u8(7);
+        w.i32(1);
+        w.u8(2); // rectangular
+        w.i32(dims.len() as i32);
+        for d in dims {
+            w.i32(d);
+        }
+        w.u8(2); // object elements
+        w.end();
+        let err = parse(&w.buf, Limits::default()).unwrap_err();
+        assert!(err.to_string().contains("too many array elements"), "{err}");
     }
 }
