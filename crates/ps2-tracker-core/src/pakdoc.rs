@@ -69,13 +69,21 @@ impl Doc {
     /// Elements of a list, an array, or a .NET `List<T>` / `ArrayList` object
     /// (`_items` limited by `_size`).
     pub fn list<'a>(&'a self, n: &'a Node) -> Vec<&'a Node> {
+        self.list_at(n, 0)
+    }
+
+    /// `depth`: list objects inside each other (bounded, so cycles end).
+    fn list_at<'a>(&'a self, n: &'a Node, depth: usize) -> Vec<&'a Node> {
+        if depth > MAX_HOPS {
+            return Vec::new();
+        }
         match self.resolve(n) {
             Node::List(v) => v.iter().map(|x| self.resolve(x)).collect(),
             o @ Node::Obj { .. } => {
                 let Some(items) = self.field(o, "items") else {
                     return Vec::new();
                 };
-                let mut v = self.list(items);
+                let mut v = self.list_at(items, depth + 1);
                 if let Some(Node::Int(size)) = self.field(o, "size") {
                     v.truncate(usize::try_from(*size).unwrap_or(0));
                 }

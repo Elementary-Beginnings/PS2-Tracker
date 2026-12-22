@@ -161,6 +161,7 @@ impl SessionFile {
         if s.ended_at
             .is_some_and(|e| e < s.started_at || e > now + 86_400)
             || s.last_event_at < s.started_at
+            || s.last_event_at > now + 86_400
         {
             return Err(invalid("end time out of range"));
         }
@@ -857,5 +858,16 @@ mod tests {
         let f = from_json(&legacy.to_string()).unwrap();
         assert_eq!(f.session.character_id, ME);
         f.validate(NOW).unwrap();
+    }
+
+    /// Without an end the import ends the session at its last event, so that
+    /// time has the same upper bound as the end.
+    #[test]
+    fn last_event_in_the_far_future_is_rejected() {
+        let mut f = SessionFile::new(&sample(), &names());
+        f.session.ended_at = None;
+        f.validate(NOW).unwrap();
+        f.session.last_event_at = i64::MAX;
+        assert!(f.validate(NOW).is_err());
     }
 }

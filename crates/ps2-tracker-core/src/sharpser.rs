@@ -94,8 +94,14 @@ struct P<'a> {
     pos: usize,
     nodes: usize,
     max_bytes: usize,
+    /// Bytes read by guesses of an omitted type that did not fit.
+    guessed: usize,
     targets: HashMap<i64, Node>,
 }
+
+/// Failed guesses may read this many times the file (each one can read up to
+/// the rest of it).
+const MAX_GUESS_FACTOR: usize = 8;
 
 type R<T> = Result<T, SharpError>;
 
@@ -105,6 +111,7 @@ pub fn parse(d: &[u8], max_array_bytes: usize) -> R<Doc> {
         pos: 0,
         nodes: 0,
         max_bytes: max_array_bytes,
+        guessed: 0,
         targets: HashMap::new(),
     };
     let id = p.u8()?;
@@ -297,6 +304,10 @@ impl<'a> P<'a> {
                     tracing::debug!(member = name.unwrap_or("(item)"), owner, ty = ?ty, offset = start, "untyped value");
                     return Ok(v);
                 }
+            }
+            self.guessed = self.guessed.saturating_add(self.pos - start);
+            if self.guessed > self.d.len().saturating_mul(MAX_GUESS_FACTOR) {
+                return Err(self.err("too many values of an unknown type"));
             }
         }
         self.pos = start;
@@ -830,5 +841,23 @@ mod tests {
             }
             let _ = parse(&d, 1 << 20);
         }
+    }
+
+    /// Values without a type that could be a long text are tried as one; many
+    /// of them must not read the rest of the file again and again.
+    #[test]
+    fn repeated_failed_guesses_are_limited() {
+        let mut w = writer::W::default();
+        let n = 20_000;
+        w.complex(Some("Root"), None, n);
+        for _ in 0..n {
+            // as text: 1 MiB; as Int32 the next property follows
+            w.header(6, Some("x"), None);
+            w.u8(1);
+            w.buf.extend_from_slice(&[0x80, 0x80, 0x40, 0x00]);
+        }
+        w.buf.resize(w.buf.len() + 2 * 1024 * 1024, b'a');
+        let e = parse(&w.buf, 1024).unwrap_err().to_string();
+        assert!(e.contains("too many values"), "{e}");
     }
 }

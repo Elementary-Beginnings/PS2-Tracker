@@ -5,6 +5,22 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.1] – 2026-12-22
+
+### Security
+
+- **Voice pack import:** a crafted binary `.rtst_vpk` could crash the app (objects that refer to each other in circles), freeze it, or make it use far more memory than the file is large (repeated objects, shared data, long arrays). References, repeated objects and all arrays now count towards the import limits; such a file is refused with a message.
+- **Online sync, sign out:** signing out while the sign-in was just being renewed could leave a valid sign-in in the keyring, and the app stayed signed in. *Sign out* now waits for the renewal and revokes the new sign-in.
+- **Online sync, switching off:** switching the sync off, signing out or changing the server address during a running upload now stops it; before, up to 19 more waiting sessions were still sent.
+- **OBS endpoint:** switching the endpoint off (or changing the port) also ends open connections; before, a browser source that was already open went on receiving the session data.
+- **Session import:** a file without an end time and with a last event in the far future is rejected.
+
+### Fixed
+
+- **Online sync:** with a session waiting for its upload and the stats server not reachable (offline, server switched off), the app repeated the request without a pause, which used a lot of CPU and flooded the server. It now tries again once a minute.
+- **Event stream:** a connection attempt that was accepted but never answered (for example a network drop at the wrong moment) blocked the live tracking until a restart. It now ends after 90 s and is repeated.
+- **History:** a session that is still running can no longer be deleted. Before, everything played until its end was lost, because the session had no entry to be saved to.
+
 ## [1.5.0] – 2026-12-18
 
 ### Added
