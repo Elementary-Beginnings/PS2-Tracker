@@ -48,11 +48,12 @@ pub async fn save_config(app: AppHandle, config: Config) -> R<()> {
 
 /// Validates, saves and applies a new configuration (also used by the
 /// debug-only CLI `--debug-squad-add` of the end-to-end test).
-pub async fn apply_config(app: &AppHandle, config: Config) -> R<()> {
+pub async fn apply_config(app: &AppHandle, mut config: Config) -> R<()> {
     let st = engine::state(app);
     let app = app.clone();
     config.validate().map_err(e)?;
     let old = st.cfg().clone();
+    config.overlay.keep_measured_size(&old.overlay);
     let sid = config.census.resolve().map_err(e)?;
     config.save(&st.paths.config_file()).map_err(e)?;
     *st.config.write().unwrap_or_else(|x| x.into_inner()) = config.clone();
@@ -71,8 +72,13 @@ pub async fn apply_config(app: &AppHandle, config: Config) -> R<()> {
             config.voice.max_concurrent,
         );
     }
-    if old.session.resume_minutes != config.session.resume_minutes {
-        lock(&st.tracker).set_resume_grace(i64::from(config.session.resume_minutes) * 60);
+    if old.session != config.session {
+        let mut t = lock(&st.tracker);
+        t.set_resume_grace(i64::from(config.session.resume_minutes) * 60);
+        t.configure(
+            config.session.session_config(),
+            config.session.idle_timeout_secs(),
+        );
     }
     if old.voice.active_packs != config.voice.active_packs {
         engine::reload_voice_packs(&st);
@@ -375,6 +381,7 @@ pub async fn squad_remove(
         let _ = app.emit("config-changed", ());
     }
     let n = if delete_data {
+        lock(&st.tracker).discard(id);
         st.store.delete_sessions_of(&character_id).map_err(e)?
     } else {
         0
@@ -499,6 +506,7 @@ pub async fn squad_remove_many(
     let mut deleted = 0;
     if delete_data {
         for id in ids.iter().filter(|i| !own.contains(i)) {
+            lock(&st.tracker).discard(*id);
             deleted += st.store.delete_sessions_of(&id.to_string()).map_err(e)?;
         }
     }

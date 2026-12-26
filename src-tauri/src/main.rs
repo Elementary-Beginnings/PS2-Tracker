@@ -59,13 +59,6 @@ fn init_state() -> Result<AppState, Box<dyn std::error::Error>> {
     if let Err(e) = voicepack::install_standard_pack(&paths.voicepacks_dir()) {
         tracing::warn!(error = %e, "default voice pack not installed");
     }
-    let purged = voicepack::purge_trash(&paths.voicepacks_dir());
-    if purged > 0 {
-        tracing::info!(
-            purged,
-            "removed voice packs left in the trash folder deleted"
-        );
-    }
     if let Err(e) = crosshair::install_standard(&paths.crosshairs_dir()) {
         tracing::warn!(error = %e, "default crosshairs not installed");
     }
@@ -82,29 +75,14 @@ fn init_state() -> Result<AppState, Box<dyn std::error::Error>> {
             detail: aside.display().to_string(),
         });
     }
-    let closed = match store.close_dangling(config.session.session_config()) {
-        Ok(c) => {
-            if !c.is_empty() {
-                tracing::info!(n = c.len(), "closed sessions left open by the last run");
-            }
-            c
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "open sessions not closed");
-            Vec::new()
-        }
-    };
     let mut names = NameCache::default();
     store.load_names(&mut names)?;
     let names = Arc::new(Mutex::new(names));
     // online sync: does nothing (no request, no keyring) while switched off
     let sync = sync::create(store.clone(), names.clone(), &config);
-    for (id, character_id) in closed {
-        sync.session_finished(id, character_id, now);
-    }
     let mut tracker = Tracker::new(
         config.session.session_config(),
-        i64::from(config.session.idle_timeout_minutes.max(1)) * 60,
+        config.session.idle_timeout_secs(),
         ps2_tracker_core::RuleSet::default_rules(),
     );
     tracker.set_resume_grace(i64::from(config.session.resume_minutes) * 60);
@@ -163,6 +141,35 @@ fn init_state() -> Result<AppState, Box<dyn std::error::Error>> {
         name_queue: Mutex::new(Default::default()),
         config: RwLock::new(config),
     })
+}
+
+/// Cleans up what the last run left behind: open sessions and removed voice
+/// packs. Primary instance only (`setup`): a forwarding call (`--toggle-edit`
+/// & co.) also runs `init_state`, and would end the sessions of the running
+/// app in the database.
+fn finish_last_run(st: &AppState) {
+    let purged = voicepack::purge_trash(&st.paths.voicepacks_dir());
+    if purged > 0 {
+        tracing::info!(
+            purged,
+            "removed voice packs left in the trash folder deleted"
+        );
+    }
+    let cfg = st.cfg().session.session_config();
+    match st.store.close_dangling(cfg) {
+        Ok(closed) => {
+            if !closed.is_empty() {
+                tracing::info!(
+                    n = closed.len(),
+                    "closed sessions left open by the last run"
+                );
+            }
+            for (id, character_id) in closed {
+                st.sync.session_finished(id, character_id, state::now());
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "open sessions not closed"),
+    }
 }
 
 /// GPU driver as far as the kernel shows it (for the WebKit workaround and the log).
@@ -582,6 +589,7 @@ fn main() {
             let handle = app.handle().clone();
             {
                 let st = engine::state(&handle);
+                finish_last_run(&st);
                 let rules = engine::load_rules(&st);
                 lock(&st.tracker).set_rules(rules);
                 lock(&st.voice).triggers = engine::load_triggers(&st);
@@ -659,6 +667,18 @@ fn main() {
 
 #[cfg(test)]
 mod log_tests {
+    /// `init_state` also runs in a second instance that only forwards its
+    /// arguments: it must not touch what the running app has open.
+    #[test]
+    fn a_forwarding_call_leaves_open_sessions_alone() {
+        let src = include_str!("main.rs");
+        let init = &src[src.find("fn init_state()").unwrap()..];
+        let init = &init[..init.find("\n}\n").unwrap()];
+        assert!(!init.contains("close_dangling") && !init.contains("purge_trash"));
+        let setup = &src[src.find(".setup(move").unwrap()..];
+        assert!(setup.contains("finish_last_run(&st)"));
+    }
+
     #[test]
     fn log_lines_wait_for_the_primary_instance() {
         use std::io::Write;

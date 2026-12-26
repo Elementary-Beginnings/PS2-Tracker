@@ -611,6 +611,9 @@ impl Session {
             }
             GameEvent::GainExperience(g) => {
                 if g.character_id == me {
+                    // most XP ticks (repairs, ammo, spawns) have no outcome,
+                    // but the character is playing: no idle end
+                    self.last_event_at = self.last_event_at.max(ts);
                     self.stats.xp += u64::from(g.amount);
                     let minute = (ts - self.started_at).max(0) / 60;
                     *self.xp_by_minute.entry(minute).or_default() += u64::from(g.amount);
