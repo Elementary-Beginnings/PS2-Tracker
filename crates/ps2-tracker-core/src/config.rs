@@ -164,6 +164,10 @@ impl Default for SessionSettings {
 }
 
 impl SessionSettings {
+    pub fn idle_timeout_secs(&self) -> i64 {
+        i64::from(self.idle_timeout_minutes.max(1)) * 60
+    }
+
     pub fn session_config(&self) -> SessionConfig {
         SessionConfig {
             streak_step: self.streak_step,
@@ -336,6 +340,16 @@ impl Default for OverlaySettings {
             weapon_rows: 0,
             show_header: true,
         }
+    }
+}
+
+impl OverlaySettings {
+    /// Takes over the window sizes of `current`: they are measured by the
+    /// overlay and stored by the backend without telling the settings page,
+    /// whose copy may be older.
+    pub fn keep_measured_size(&mut self, current: &Self) {
+        (self.width, self.height) = (current.width, current.height);
+        (self.popup_width, self.popup_height) = (current.popup_width, current.popup_height);
     }
 }
 
@@ -886,6 +900,19 @@ fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saving_older_settings_keeps_the_measured_overlay_size() {
+        let mut page = Config::default().overlay;
+        let mut current = page.clone();
+        (current.width, current.height) = (336, 321);
+        (current.popup_width, current.popup_height) = (500, 90);
+        page.background_opacity = 0.3;
+        page.keep_measured_size(&current);
+        assert_eq!((page.width, page.height), (336, 321));
+        assert_eq!((page.popup_width, page.popup_height), (500, 90));
+        assert_eq!(page.background_opacity, 0.3);
+    }
+
     #[test]
     fn default_device_name_migrates_to_system_default() {
         let mut c = Config::default();

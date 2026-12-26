@@ -5,6 +5,18 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.2] – 2026-12-26
+
+### Fixed
+
+- **Command line and desktop shortcuts:** calling the app again while it runs (`ps2-tracker --toggle-edit`, a second click on the icon) ended the running session in the database for up to a minute and, with online sync on, could upload it unfinished. It also deleted a voice pack that was just removed, so *Undo* failed. Only the running app cleans up now.
+- **Inactivity:** XP now counts as activity. Before, a session with only XP (repairs, ammo, spawns) was ended after 30 minutes and split into several sessions of zero length.
+- **Settings → Sessions:** *End after inactivity*, *Streak milestone* and *Kill feed length* take effect at once instead of after a restart.
+- **Windows update:** a running session is ended and saved before the installer starts; before, up to a minute of it was lost.
+- **Squad:** deleting the data of a player whose session was still running and tracking them again soon after no longer loses the new session.
+- **Overlay:** saving a setting no longer resets the overlay and pop-up windows to an older size (cut-off content).
+- **Analytics:** the date filter and the date in the export file name use local time, like the list; before, sessions around midnight counted for the wrong day.
+
 ## [1.5.1] – 2026-12-22
 
 ### Security

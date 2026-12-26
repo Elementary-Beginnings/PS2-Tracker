@@ -25,6 +25,9 @@ export function dateTime(unix: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** "2026-11-20" in local time, the day [`dateTime`] shows. */
+export const day = (unix: number): string => dateTime(unix).slice(0, 10);
+
 /** "21:37:05" in local time. */
 export function clock(unix: number): string {
   const d = new Date(unix * 1000);

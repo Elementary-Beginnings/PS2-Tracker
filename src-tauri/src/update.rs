@@ -75,7 +75,17 @@ pub async fn check(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
     if !s.available {
         return Err(format!("updates not available here ({})", s.reason));
     }
-    let updater = app.updater().map_err(|e| e.to_string())?;
+    // Windows: the installer ends the app with `process::exit`, without
+    // `RunEvent::ExitRequested`, so running sessions are saved here
+    let handle = app.clone();
+    let updater = app
+        .updater_builder()
+        .on_before_exit(move || {
+            crate::engine::shutdown(&handle);
+            handle.cleanup_before_exit();
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
     let found = updater.check().await.map_err(|e| e.to_string())?;
     let info = found.as_ref().map(|u| UpdateInfo {
         version: u.version.clone(),

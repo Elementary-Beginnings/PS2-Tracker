@@ -5,7 +5,7 @@
   import { t } from "../lib/i18n";
   import { api, errorText, inTauri, on } from "../lib/api";
   import type { Analysis, ClassId, SessionSummary } from "../lib/types";
-  import { dateTime, delta, num, pct } from "../lib/format";
+  import { dateTime, day, delta, num, pct } from "../lib/format";
   import { ACCENTS, effectiveMode, factionAccent } from "../lib/theme";
   import { demoAnalyses, demoSummaries } from "../lib/demoAnalysis";
   import ChartBox from "../lib/ChartBox.svelte";
@@ -93,9 +93,9 @@
   const filtered = $derived(
     list.filter((s) => {
       if (character && s.character_name !== character) return false;
-      const day = new Date(s.started_at * 1000).toISOString().slice(0, 10);
-      if (from && day < from) return false;
-      if (to && day > to) return false;
+      const d = day(s.started_at);
+      if (from && d < from) return false;
+      if (to && d > to) return false;
       return true;
     }),
   );

@@ -146,6 +146,15 @@ impl Tracker {
         self.characters.get(&id)
     }
 
+    /// New session settings, also for the running sessions.
+    pub fn configure(&mut self, config: SessionConfig, idle_timeout_secs: i64) {
+        self.config = config;
+        self.idle_timeout_secs = idle_timeout_secs;
+        for (s, _) in self.active.values_mut() {
+            s.restore(config);
+        }
+    }
+
     /// Resume window after a logout in seconds (0 = off).
     pub fn set_resume_grace(&mut self, secs: i64) {
         self.resume_grace_secs = secs.max(0);
@@ -266,6 +275,15 @@ impl Tracker {
             self.focus = self.active.keys().next().copied();
         }
         Some(s)
+    }
+
+    /// Drops a running session without saving it (its stored data is being
+    /// deleted). A later event starts a new session with its own row; the old
+    /// one would go on updating a row that no longer exists.
+    pub fn discard(&mut self, id: CharacterId) {
+        if self.active.remove(&id).is_some() && self.focus == Some(id) {
+            self.focus = self.active.keys().next().copied();
+        }
     }
 
     pub fn handle(&mut self, ev: &GameEvent) -> Vec<TrackerOutput> {
@@ -1240,6 +1258,77 @@ mod tests {
         assert!(t.tick(1000 + 1799).is_empty());
         let o = t.tick(1000 + 1801);
         assert!(matches!(&o[0], TrackerOutput::SessionEnded(s) if s.ended_at == Some(1000)));
+    }
+
+    /// Only XP for over the idle timeout (repairs, ammo, spawns): one session,
+    /// not a chain of sessions of zero length.
+    #[test]
+    fn xp_without_kills_keeps_the_session_alive() {
+        let xp = |ts: i64| {
+            GameEvent::GainExperience(crate::events::GainExperience {
+                timestamp: ts,
+                world_id: 10,
+                zone_id: 2,
+                character_id: ME,
+                other_id: 0,
+                experience_id: 4,
+                amount: 10,
+                loadout_id: 0,
+            })
+        };
+        let mut t = tracker();
+        t.handle(&xp(1000));
+        for i in 1..=60 {
+            let ts = 1000 + i * 60;
+            assert!(t.tick(ts).is_empty(), "ended after {i} min");
+            t.handle(&xp(ts));
+        }
+        assert_eq!(t.session(ME).unwrap().stats.xp, 610);
+        let o = t.tick(4600 + 1801);
+        assert!(matches!(&o[0], TrackerOutput::SessionEnded(s) if s.ended_at == Some(4600)));
+    }
+
+    #[test]
+    fn new_settings_apply_to_running_sessions() {
+        let mut t = tracker();
+        for i in 0..4 {
+            t.handle(&kill(1000 + i));
+        }
+        let cfg = SessionConfig {
+            streak_step: 3,
+            killfeed_len: 2,
+        };
+        t.configure(cfg, 600);
+        assert_eq!(t.session(ME).unwrap().killfeed().count(), 2);
+        t.handle(&kill(1004));
+        let o = t.handle(&kill(1005));
+        assert!(o.iter().any(|x| matches!(
+            x,
+            TrackerOutput::Outcome {
+                outcome: Outcome::Streak { count: 6 },
+                ..
+            }
+        )));
+        assert!(t.tick(1005 + 600).is_empty());
+        assert_eq!(t.tick(1005 + 601).len(), 1);
+    }
+
+    /// Data of a player deleted while the session still runs, then tracked
+    /// again: the new events must end up in a stored session.
+    #[test]
+    fn deleted_data_of_a_running_session_does_not_swallow_the_next_one() {
+        let store = crate::store::Store::in_memory().unwrap();
+        let mut t = tracker();
+        t.handle(&kill(1000));
+        store.save_session(t.session_mut(ME).unwrap()).unwrap();
+        t.discard(ME);
+        assert_eq!(t.focus(), None);
+        assert_eq!(store.delete_sessions_of(&ME.to_string()).unwrap(), 1);
+        let o = t.handle(&kill(1100));
+        assert_eq!(o[0], TrackerOutput::SessionStarted(ME));
+        store.save_session(t.session_mut(ME).unwrap()).unwrap();
+        let list = store.list_sessions(10, 0).unwrap();
+        assert_eq!((list.len(), list[0].kills), (1, 1));
     }
 
     #[test]

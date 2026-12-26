@@ -5,7 +5,7 @@
   import { api, errorText, inTauri, on } from "../lib/api";
   import type { SessionSummary, Snapshot, SyncEntry } from "../lib/types";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
-  import { dateTime, duration, num, pct } from "../lib/format";
+  import { dateTime, day, duration, num, pct } from "../lib/format";
   import SessionView from "./SessionView.svelte";
   import { demoAnalyses, demoSummaries } from "../lib/demoAnalysis";
 
@@ -80,9 +80,8 @@
 
   async function exportAs(format: "json" | "csv" | "xlsx") {
     if (detailId == null || !detail) return;
-    const day = new Date(detail.started_at * 1000).toISOString().slice(0, 10);
     const path = await saveDialog({
-      defaultPath: `ps2-session-${detail.character_name}-${day}.${format}`,
+      defaultPath: `ps2-session-${detail.character_name}-${day(detail.started_at)}.${format}`,
       filters: [{ name: format === "xlsx" ? "Excel" : format.toUpperCase(), extensions: [format] }],
     });
     if (!path) return;

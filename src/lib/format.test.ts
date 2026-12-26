@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, clock, dateTime, delta, duration, faction, feedLabel, locationLabel, num, pct, playerKd, playerSummary } from "./format";
+import { ago, clock, dateTime, day, delta, duration, faction, feedLabel, locationLabel, num, pct, playerKd, playerSummary } from "./format";
 
 describe("player details", () => {
   const p = { faction_id: 3, battle_rank: 100, prestige: 3, outfit_tag: "ELME", outfit_name: "Elementary Beginnings", kills: 156742, deaths: 137159 };
@@ -16,6 +16,12 @@ describe("player details", () => {
 });
 
 describe("format", () => {
+  it("gives the local day, not the UTC day", () => {
+    const local = new Date(2026, 11, 22, 0, 30).getTime() / 1000;
+    const late = new Date(2026, 11, 22, 23, 30).getTime() / 1000;
+    expect(day(local)).toBe("2026-12-22");
+    expect(day(late)).toBe("2026-12-22");
+  });
   it("formats relative times", () => {
     expect(ago(100, 112)).toBe("12 s ago");
     expect(ago(0, 300)).toBe("5 min ago");
