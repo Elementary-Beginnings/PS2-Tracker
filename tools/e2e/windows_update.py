@@ -271,7 +271,8 @@ def run(a: argparse.Namespace, out: pathlib.Path, r: dict) -> None:
         def page_ready():
             try:
                 return js("document.readyState === 'complete' && !!document.querySelector('nav')")
-            except (OSError, RuntimeError):
+            except (OSError, RuntimeError) as e:
+                r["devtools_error"] = repr(e)
                 return False
 
         wait_for("main window (DevTools)", page_ready, 30)
@@ -371,7 +372,10 @@ def main() -> int:
         checks = evaluate(a, r)
     except BaseException:
         screenshot(out / "error.png")
-        log(f"processes: {app_processes()}, installed: {exe_version()}")
+        log(f"processes: {app_processes()}, installed: {exe_version()}, DevTools: {r.get('devtools_error')}")
+        print(powershell("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
+                         "ForEach-Object CommandLine | Where-Object { $_ -notmatch '--type=' }"))
+        print(powershell(f"Get-NetTCPConnection -LocalPort {CDP_PORT} -ErrorAction SilentlyContinue | Out-String"))
         raise
     finally:
         (out / "result.json").write_text(json.dumps(r, indent=2), encoding="utf-8")
