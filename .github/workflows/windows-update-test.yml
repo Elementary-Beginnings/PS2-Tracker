@@ -1,0 +1,79 @@
+# End-to-end test of the in-app update on Windows: a running session has to be
+# ended and saved before the installer replaces the app
+# (tools/e2e/windows_update.py), plus the negative control without that fix.
+# No secrets: the updater key is created on the runner and thrown away, the
+# update comes from a server on 127.0.0.1. Nothing built here is published.
+name: Windows update test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src-tauri/src/update.rs"
+      - "src-tauri/src/engine.rs"
+      - "src-tauri/src/main.rs"
+      - "src-tauri/tauri.conf.json"
+      - "tools/fake_ess.py"
+      - "tools/e2e/windows_update*"
+      - ".github/workflows/windows-update-test.yml"
+
+permissions: {}
+
+concurrency:
+  group: windows-update-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  NODE_VERSION: "26.13.1"
+  RUST_TOOLCHAIN: "1.100.1"
+  NEW_VERSION: "99.0.0"
+
+jobs:
+  update:
+    name: Update with a running session
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: pnpm install --frozen-lockfile
+      - name: Python packages
+        run: |
+          python -m pip install --quiet --disable-pip-version-check \
+            --require-hashes --only-binary=:all: -r tools/e2e/windows_update_requirements.txt
+      - name: Build the installers (old, update, negative control)
+        run: bash tools/e2e/windows_update_build.sh e2e-out "$NEW_VERSION" http://127.0.0.1:8799
+      - name: Update saves the running session
+        run: |
+          python tools/e2e/windows_update.py --old e2e-out/old-fixed.exe --dist e2e-out/dist \
+            --new-version "$NEW_VERSION" --expect saved --out e2e-results/fixed
+      - name: Negative control (without the fix the session is lost)
+        if: ${{ !cancelled() }}
+        run: |
+          python tools/e2e/windows_update.py --old e2e-out/old-control.exe --dist e2e-out/dist \
+            --new-version "$NEW_VERSION" --expect lost --out e2e-results/control
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-update-test
+          path: e2e-results/
+          retention-days: 30
