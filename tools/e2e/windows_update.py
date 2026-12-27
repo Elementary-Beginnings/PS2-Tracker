@@ -220,6 +220,15 @@ def confirm_dialog(out: pathlib.Path) -> None:
 # --- test --------------------------------------------------------------------
 
 
+def open_devtools_port() -> None:
+    """WebView2 policy for this program name. The environment variable
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS had no effect on the CI runner, where
+    everything runs elevated."""
+    key = r"HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+    subprocess.run(["reg", "add", key, "/v", "ps2-tracker.exe", "/t", "REG_SZ",
+                    "/d", f"--remote-debugging-port={CDP_PORT}", "/f"], check=True, capture_output=True)
+
+
 def clean() -> None:
     subprocess.run(["taskkill", "/F", "/T", "/IM", "ps2-tracker.exe"], capture_output=True)
     time.sleep(2)
@@ -233,6 +242,7 @@ def clean() -> None:
 
 def run(a: argparse.Namespace, out: pathlib.Path, r: dict) -> None:
     clean()
+    open_devtools_port()
     DATA.mkdir(parents=True)
     (DATA / "config.toml").write_text(CONFIG, encoding="utf-8")
     subprocess.run([str(a.old.resolve()), "/S"], check=True, timeout=300)
@@ -260,8 +270,7 @@ def run(a: argparse.Namespace, out: pathlib.Path, r: dict) -> None:
         app_out = (out / "app-old-stdout.log").open("w")
         app = subprocess.Popen(
             [str(EXE)], stdout=app_out, stderr=subprocess.STDOUT,
-            env={**os.environ, "PS2_TRACKER_ESS_URL": f"ws://127.0.0.1:{ESS_PORT}",
-                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={CDP_PORT}"},
+            env={**os.environ, "PS2_TRACKER_ESS_URL": f"ws://127.0.0.1:{ESS_PORT}"},
         )
         log(f"app started, pid {app.pid}")
         wait_for("all events sent", lambda: "done, keeping" in ess_log.read_text(), 90)
