@@ -70,6 +70,12 @@ changes between a fullscreen game stand-in (`tools/e2e/grabwin.c`), another
 program (`tools/e2e/plainwin.c`) and page changes in the main window, with
 `AUTO_HIDE=true|false`. All of them need a debug build and `pnpm build`, and
 only stop processes on their own display.
+`tools/e2e/windows_update.py` checks the in-app update on Windows: with a session
+running, it installs an update through the settings page and compares the
+database before the click, after the exit and after the restart, once with the
+current code and once with the save before the installer removed (negative
+control). It runs in `.github/workflows/windows-update-test.yml` with an updater
+key created on the runner.
 After changing dependencies, regenerate `THIRD-PARTY-NOTICES.md` with
 `python3 -I tools/third_party_notices.py`. Releases, the update signature and
 the AUR package are described in `docs/release.md`.
