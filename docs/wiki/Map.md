@@ -94,10 +94,9 @@ Measured on 8,111 decisions of two servers (29 and 30 December 2026):
 | probably contested | 56 % | 26 % |
 | other bases at the front | 7 % | 3 % |
 
-This holds over all hours and continents. On a crowded continent with fights
-along the whole front the estimate says little: in 40 minutes on Wainwright
-marked bases were decided within five minutes as often as any other at the front
-(43 %).
+With fights along the whole front the estimate says less: in two busy hours on
+Wainwright 44 % of the marked bases were decided within five minutes, of the
+others at the front about 22 %.
 
 When such a base was captured, the attacker shown was right in 85 % of the
 cases. A fight that has just begun at a quiet base is missing until something is
