@@ -5,6 +5,8 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.0] – 2026-12-30
+
 ### Added
 
 - **Map:** captures appear at once instead of up to 30 seconds later, with the tag of the outfit. Bases that were just defended are listed and marked too, and the list covers the last hour from the start.
