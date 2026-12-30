@@ -206,12 +206,12 @@
     {:else}
       <ul class="feed">
         {#each snap.killfeed as e, i (i)}
-          {@const p = e.other_info}
-          {@const key = rowKey(e)}
+          {const p = $derived(e.other_info)}
+          {const key = $derived(rowKey(e))}
           <li class={feedTone(e.kind)}>
             <span class="ic" aria-hidden="true"><FeedIcon kind={e.kind} weaponId={e.weapon_id ?? 0} images={weaponImages} /></span>
             <span class="k">{feedLabel(e.kind)}</span>
-            <span class="who" class:muted={!e.other_name && !e.vehicle_name} title={isPlayer(e) ? playerSummary(p) : undefined}
+            <span class={['who', { muted: !e.other_name && !e.vehicle_name }]} title={isPlayer(e) ? playerSummary(p) : undefined}
               >{#if showMine && hasOther(e)}<ClassIcon cls={e.my_class} title={t.classes.mine} /><span class="sep">›</span>{/if}{#if hasOther(e)}<ClassIcon
                   cls={e.other_class}
                   title={t.classes.enemy}
@@ -245,7 +245,7 @@
                 {/if}
               </dl>
             {/if}
-            <span class="w muted">{e.weapon_name}{#if e.headshot}<span class="hs" class:taken={feedTone(e.kind) !== "kill"} title={t.session.headshot}> ⌖ {feedTone(e.kind) === "kill" ? t.overlay.hs : t.overlay.hsTaken}</span>{/if}</span>
+            <span class="w muted">{e.weapon_name}{#if e.headshot}<span class={['hs', { taken: feedTone(e.kind) !== "kill" }]} title={t.session.headshot}> ⌖ {feedTone(e.kind) === "kill" ? t.overlay.hs : t.overlay.hsTaken}</span>{/if}</span>
             <span class="t num muted">{clock(e.timestamp)}</span>
           </li>
         {/each}

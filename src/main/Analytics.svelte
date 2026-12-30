@@ -359,7 +359,7 @@
         <div class="row">
           <div class="seg" role="radiogroup" aria-label={t.analytics.metric}>
             {#each Object.entries(t.analytics.metrics) as [k, l] (k)}
-              <button role="radio" aria-checked={metric === k} class:on={metric === k} disabled={!!myClass && !CLASS_METRICS.has(k)} title={myClass && !CLASS_METRICS.has(k) ? t.analytics.notByClass : undefined} onclick={() => (metric = k as typeof metric)}>{l}</button>
+              <button role="radio" aria-checked={metric === k} class={{ on: metric === k }} disabled={!!myClass && !CLASS_METRICS.has(k)} title={myClass && !CLASS_METRICS.has(k) ? t.analytics.notByClass : undefined} onclick={() => (metric = k as typeof metric)}>{l}</button>
             {/each}
           </div>
           <label class="field small">{t.analytics.myClass}
@@ -427,7 +427,7 @@
               {#each rows as r (r.l)}
                 <tr>
                   <td>{r.l}</td><td class="num">{r.a}</td><td class="num">{r.b}</td>
-                  <td class="num" class:up={r.d != null && r.d !== 0 && r.better} class:down={r.d != null && r.d !== 0 && !r.better}>
+                  <td class={['num', { up: r.d != null && r.d !== 0 && r.better, down: r.d != null && r.d !== 0 && !r.better }]}>
                     {r.d == null ? "–" : `${r.d > 0 ? "▲" : r.d < 0 ? "▼" : ""} ${delta(r.d)}`}
                   </td>
                 </tr>

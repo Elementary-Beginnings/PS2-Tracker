@@ -135,15 +135,13 @@
   const grabbed = $derived(s?.pointer_free === false);
 </script>
 
-<div class="layer" class:demo role="application" aria-label={t.move.title} onpointermove={activity}>
+<div class={['layer', { demo }]} role="application" aria-label={t.move.title} onpointermove={activity}>
   {#if s && area}
     {#each ["stats", "popup"] as const as k (k)}
       {#if here(k)}
-        {@const r = rectOf(k)!}
+        {const r = $derived(rectOf(k)!)}
         <div
-          class="obj"
-          class:sel={s.selected === k}
-          class:dragging={drag?.key === k}
+          class={['obj', { sel: s.selected === k, dragging: drag?.key === k }]}
           style:left={`${cssX(r.x, map)}px`}
           style:top={`${cssY(r.y, map)}px`}
           style:width={`${r.w / map.kx}px`}

@@ -55,9 +55,9 @@
   <h3>{t.crosshair.fx.title}</h3>
   <p class="hint small">{t.crosshair.fx.limits}</p>
   <label class="check"><input type="checkbox" bind:checked={h.enabled} onchange={() => save()} /> {t.crosshair.fx.enabled}</label>
-  <div class="list" class:off={!h.enabled}>
+  <div class={['list', { off: !h.enabled }]}>
     {#each KINDS as k (k)}
-      {@const e = h[k]}
+      {const e = $derived(h[k])}
       <div class="item">
         <div class="pv"><canvas bind:this={canvases[k]} aria-label={t.crosshair.fx.frameAria(t.crosshair.fx.kinds[k] ?? k)}></canvas></div>
         <div class="grid">

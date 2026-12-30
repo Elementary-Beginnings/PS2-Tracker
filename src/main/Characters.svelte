@@ -61,7 +61,7 @@
       <button type="submit" disabled={busy || !inTauri()}>{busy ? t.characters.searching : t.characters.search}</button>
     </form>
     {#if found}
-      {@const f = faction(found.faction_id)}
+      {const f = $derived(faction(found.faction_id))}
       <div class="found" style:--fc={f.color}>
         <div>
           <strong>{found.name}</strong>
@@ -84,7 +84,7 @@
         <thead><tr><th>{t.characters.colActive}</th><th>{t.characters.colName}</th><th>{t.characters.colFaction}</th><th>{t.characters.colId}</th><th></th></tr></thead>
         <tbody>
           {#each config.character as c, i (c.name + i)}
-            {@const f = faction(c.faction_id)}
+            {const f = $derived(faction(c.faction_id))}
             <tr>
               <td><input type="checkbox" bind:checked={c.enabled} onchange={() => save()} aria-label={t.characters.colActive} /></td>
               <td>{c.name}</td>

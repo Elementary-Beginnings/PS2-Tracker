@@ -412,8 +412,8 @@
       <thead><tr><th>{t.voice.colEvent}</th><th>{t.voice.colFiles}</th><th class="num">{t.voice.colPriority}</th><th class="num">{t.voice.colCooldown}</th><th class="num">{t.voice.colVolume}</th><th>{t.voice.colCondition}</th><th></th></tr></thead>
       <tbody>
         {#each events.filter((x) => showAll || !x.recursion || x.trigger || editing!.manifest.event.some((e) => e.event === x.key)) as ev (ev.key)}
-          {@const key = ev.key}
-          {@const entries = editing.manifest.event.filter((e) => e.event === key)}
+          {const key = $derived(ev.key)}
+          {const entries = $derived(editing.manifest.event.filter((e) => e.event === key))}
           {#if entries.length === 0}
             <tr><td>{eventLabel(key)}</td><td class="muted">–</td><td></td><td></td><td></td><td></td>
               <td><button onclick={() => addFile(key)}>{t.voice.addFile}</button></td></tr>
@@ -489,8 +489,7 @@
 
   {#if tab === "packs"}
     <div
-      class="dropzone"
-      class:over={dragOver}
+      class={['dropzone', { over: dragOver }]}
       role="region"
       aria-label={t.voice.dropHint}
       ondragover={(e) => { e.preventDefault(); dragOver = true; }}
@@ -543,7 +542,7 @@
 
       <div class="packs">
         {#each sortedPacks as p, i (p.id)}
-          <article class="pack card" class:active={p.active}>
+          <article class={['pack card', { active: p.active }]}>
             {#if p.background}<img class="bg" src={p.background} alt={t.voice.bgAlt} />{/if}
             <div class="ph">
               <div class="title">
@@ -609,7 +608,7 @@
       <input type="search" placeholder={t.voice.search} bind:value={query} aria-label={t.voice.search} />
       <div class="seg" role="radiogroup" aria-label={t.voice.filter}>
         {#each [{ id: "all", l: t.voice.fAll }, { id: "sound", l: t.voice.fWithSound }, { id: "notrigger", l: t.voice.fNoTrigger }] as x (x.id)}
-          <button role="radio" aria-checked={filter === x.id} class:on={filter === x.id} onclick={() => (filter = x.id as Filter)}>{x.l}</button>
+          <button role="radio" aria-checked={filter === x.id} class={{ on: filter === x.id }} onclick={() => (filter = x.id as Filter)}>{x.l}</button>
         {/each}
       </div>
     </div>
@@ -628,7 +627,7 @@
       <span class="hint small">{t.voice.killKeyHint}</span>
     </label>
     {#snippet row(ev: EventInfo)}
-      {@const key = ev.key}
+      {const key = $derived(ev.key)}
       <div class="ev">
         <div class="evname">
           <strong>{ev.label}{#if v.trigger_overrides[key]}<span class="badge">{t.voice.customTrigger}</span>{/if}</strong>
@@ -659,9 +658,9 @@
           <summary class="small muted">{t.voice.chain}: {chainOf(ev.key).join(" → ")} · {playedText(ev.key)}</summary>
           <ol class="small">
             {#each chainOf(ev.key) as k (k)}
-              {@const p = packWith(k)}
+              {const p = $derived(packWith(k))}
               <li>
-                <span class="mono">{k}</span> – <span class:muted={!p}>{p ? t.voice.chainHas(p) : t.voice.chainNone}</span>
+                <span class="mono">{k}</span> – <span class={{ muted: !p }}>{p ? t.voice.chainHas(p) : t.voice.chainNone}</span>
                 · <span class="muted">{playedText(k)}</span>
               </li>
             {/each}

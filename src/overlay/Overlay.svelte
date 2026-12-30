@@ -197,13 +197,8 @@
 
 <div
   bind:this={root}
-  class="ov style-{o.style}"
-  class:obs
-  class:ghost={edit && !preview}
-  class:pending={!obs && !preview && !ready}
+  class={[`ov style-${o.style}`, { obs, ghost: edit && !preview, pending: !obs && !preview && !ready, compact: o.compact, demo: demo && !preview }]}
   role="presentation"
-  class:compact={o.compact}
-  class:demo={demo && !preview}
   data-bg={demo && !preview ? (params.get("bg") ?? "dark") : null}
   style:--bgA={o.background_opacity}
   style:--fc={f.color}
@@ -220,7 +215,7 @@
 
     {#each sections as sec (sec)}
       {#if sec === "stats" && o.show_stats && tiles.length}
-        <div class="tiles" class:four={o.compact}>
+        <div class={['tiles', { four: o.compact }]}>
           {#each tiles as x, i (i)}
             <div class="tile"><b>{x.v}</b><span>{x.l}</span></div>
           {/each}
@@ -228,7 +223,7 @@
       {:else if sec === "comparison" && o.show_comparison}
         <div class="cmp">
           {#each cmp.length ? cmp : [{ l: t.session.tiles.kd, d: null }, { l: t.session.tiles.kpm, d: null }, { l: t.session.tiles.hsr, d: null }] as c (c.l)}
-            <span>{c.l} <em class:up={(c.d ?? 0) > 0} class:down={(c.d ?? 0) < 0}>{c.d == null ? dash : `${c.d > 0 ? "▲" : c.d < 0 ? "▼" : ""} ${delta(c.d)}`}</em></span>
+            <span>{c.l} <em class={{ up: (c.d ?? 0) > 0, down: (c.d ?? 0) < 0 }}>{c.d == null ? dash : `${c.d > 0 ? "▲" : c.d < 0 ? "▼" : ""} ${delta(c.d)}`}</em></span>
           {/each}
           <span class="vs">{t.overlay.vsLifetime}</span>
         </div>
@@ -239,7 +234,7 @@
               {#if e}
                 <span class="ic" aria-hidden="true"><FeedIcon kind={e.kind} weaponId={e.weapon_id ?? 0} images={weaponImages} /></span>
                 <span class="k" title={feedLabel(e.kind)}>{feedLabelShort(e.kind)}</span>
-                <span class="who" class:dim={!e.other_name && !e.vehicle_name}
+                <span class={['who', { dim: !e.other_name && !e.vehicle_name }]}
                   >{#if o.show_my_class && hasOther(e)}<ClassIcon cls={e.my_class} title={t.classes.mine} /><span class="sep">›</span>{/if}{#if hasOther(e)}<ClassIcon
                       cls={e.other_class}
                       title={t.classes.enemy}
@@ -248,7 +243,7 @@
                 >
                 <span class="w" title={e.weapon_name}>{shortWeapon(e.weapon_name)}</span>
                 {#if e.headshot}
-                  <span class="hs" class:taken={feedTone(e.kind) !== "kill"}>{feedTone(e.kind) === "kill" ? t.overlay.hs : t.overlay.hsTaken}</span>
+                  <span class={['hs', { taken: feedTone(e.kind) !== "kill" }]}>{feedTone(e.kind) === "kill" ? t.overlay.hs : t.overlay.hsTaken}</span>
                 {:else}<span></span>{/if}
               {:else}
                 <span class="ic placeholder">·</span><span></span><span></span><span></span><span></span>
@@ -260,11 +255,11 @@
         <div class="squad">
           <div class="sq-head"><span>{t.overlay.squadTitle}</span><span>{t.overlay.squadMetrics[o.squad_metric] ?? ""}{squadNotRanked ? ` · ${t.overlay.squadMin(o.squad_min_kills)}` : ""}</span></div>
           {#each squad as r, i (i)}
-            {@const rf = faction(r?.faction_id)}
-            <div class="sq" class:own={r?.own} class:empty={!r}>
+            {const rf = $derived(faction(r?.faction_id))}
+            <div class={['sq', { own: r?.own, empty: !r }]}>
               <span class="rank">{i + 1}</span>
               {#if r}
-                <span class="sqf" style:background={rf.color}>{rf.short}</span><span class="who"><ClassIcon cls={r.class} title={t.classes.class} /> {r.name}</span><b class:dimmed={r.qualified === false}>{squadText(r)}</b>
+                <span class="sqf" style:background={rf.color}>{rf.short}</span><span class="who"><ClassIcon cls={r.class} title={t.classes.class} /> {r.name}</span><b class={{ dimmed: r.qualified === false }}>{squadText(r)}</b>
               {:else}
                 <span class="sqf none"></span><span class="who">{dash}</span><b></b>
               {/if}
@@ -276,7 +271,7 @@
           {#each weapons as w, i (i)}
             <div class="wr">
               <!-- empty rows keep their height (fixed window size) but stay invisible -->
-              <span class="who" class:placeholder={!w} title={w?.name ?? ""}>{w ? shortWeapon(w.name) : dash}</span><span>{w?.kills ?? ""}</span><span class="w">{w ? pct(w.hsr, 0) : ""}</span>
+              <span class={['who', { placeholder: !w }]} title={w?.name ?? ""}>{w ? shortWeapon(w.name) : dash}</span><span>{w?.kills ?? ""}</span><span class="w">{w ? pct(w.hsr, 0) : ""}</span>
             </div>
           {/each}
         </div>

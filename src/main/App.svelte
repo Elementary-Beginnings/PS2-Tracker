@@ -206,7 +206,7 @@
   }
 </script>
 
-<div class="shell" class:open={navOpen}>
+<div class={['shell', { open: navOpen }]}>
   <button class="burger" aria-label={t.nav.menu} aria-expanded={navOpen} onclick={() => (navOpen = !navOpen)}><Icon name="menu" size={18} /></button>
   <nav aria-label={t.nav.main}>
     <div class="brand">
@@ -217,8 +217,7 @@
       <div class="theme" role="radiogroup" aria-label={t.settings.theme}>
         {#each THEMES as th (th.v)}
           <button
-            class="th"
-            class:on={themeNow === th.v}
+            class={['th', { on: themeNow === th.v }]}
             role="radio"
             aria-checked={themeNow === th.v}
             title={t.settings.themeSwitch(th.label)}
@@ -230,7 +229,7 @@
     {#each groups as g, gi (gi)}
       {#if g.title}<div class="group">{g.title}</div>{:else}<div class="sep"></div>{/if}
       {#each g.items as p (p.id)}
-        <button class="nav" class:active={page === p.id} aria-current={page === p.id ? "page" : undefined} onclick={() => go(p.id)}>
+        <button class={['nav', { active: page === p.id }]} aria-current={page === p.id ? "page" : undefined} onclick={() => go(p.id)}>
           <span class="ico"><Icon name={p.icon} size={17} /></span>{p.label}
         </button>
       {/each}
@@ -298,7 +297,7 @@
   {/if}
 
   {#if message}
-    <div class="toast" class:error={message.error} role={message.error ? "alert" : "status"}>
+    <div class={['toast', { error: message.error }]} role={message.error ? "alert" : "status"}>
       <span class="toast-ic"><Icon name={message.error ? "alert" : "check"} /></span>{message.text}
     </div>
   {/if}
