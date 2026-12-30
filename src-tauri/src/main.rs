@@ -583,6 +583,7 @@ fn main() {
             commands::sync_characters,
             commands::weapon_icon,
             commands::territory,
+            commands::map_terrain,
             commands::open_map_window,
             commands::sync_add_character,
             commands::sync_set_main,

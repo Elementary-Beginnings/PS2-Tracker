@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import raw from "./regions.json";
-import { CONTINENTS, HALF, bounds, changes, continentOf, gridOf, isFront, kind, neighbours, share, WARPGATE, type MapData, type Territory } from "./map";
+import { CONTINENTS, HALF, bounds, changes, continentOf, drawn, gridOf, isFront, kind, neighbours, share, WARPGATE, type MapData, type Territory } from "./map";
 
 const data = raw as unknown as MapData;
 const indar = data[2]!;
@@ -41,6 +41,14 @@ describe("map model", () => {
       expect(b.x + b.w / 2).toBeLessThanOrEqual(HALF * 1.1);
       expect(b.y - b.h / 2).toBeGreaterThanOrEqual(-HALF * 1.1);
     }
+  });
+
+  it("leaves out the frame of empty sea around Oshur", () => {
+    const c = data[344]!;
+    expect(drawn(c)).toHaveLength(c.regions.length - 1);
+    // land without a base stays
+    expect(drawn(data[8]!)).toHaveLength(data[8]!.regions.length);
+    expect(bounds(c).w).toBeLessThan(1.8 * HALF);
   });
 
   it("counts bases without warpgates and sees a locked continent", () => {

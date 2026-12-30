@@ -92,10 +92,15 @@ export function continentOf(zone: number | null | undefined): number | null {
   return CONTINENTS.some((c) => c.id === id) ? id : null;
 }
 
+/** "Oshur Vast Expanse": a frame of empty sea along the edge of the square. */
+const SEA_FRAME = 18347;
+/** Regions to draw. */
+export const drawn = (c: Continent): Region[] => c.regions.filter((r) => r.id !== SEA_FRAME);
+
 /** Centre and size of the land in map units (y down, as in the SVG). */
 export function bounds(c: Continent): { x: number; y: number; w: number; h: number } {
   let [x0, y0, x1, y1] = [HALF, HALF, -HALF, -HALF];
-  for (const r of c.regions)
+  for (const r of drawn(c))
     for (const loop of r.o)
       for (const [e, n] of loop) {
         x0 = Math.min(x0, e);

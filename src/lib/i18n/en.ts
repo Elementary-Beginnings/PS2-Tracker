@@ -35,6 +35,8 @@ export const en = {
     youAreHere: "Your character is here",
     lockedBy: (f: string) => `Locked by ${f}`,
     lattice: "Lattice",
+    terrain: "Terrain",
+    terrainFailed: "The terrain picture could not be loaded.",
     names: "All names",
     grid: "Grid",
     panel: "Details",

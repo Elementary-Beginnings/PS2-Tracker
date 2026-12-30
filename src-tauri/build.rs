@@ -26,6 +26,7 @@ const COMMANDS: &[&str] = &[
     "sync_characters",
     "weapon_icon",
     "territory",
+    "map_terrain",
     "open_map_window",
     "sync_add_character",
     "sync_set_main",

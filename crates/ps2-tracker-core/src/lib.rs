@@ -59,6 +59,8 @@ pub mod sessionfile;
 pub mod sharpser;
 #[cfg(feature = "app")]
 pub mod store;
+#[cfg(feature = "app")]
+pub mod terrain;
 pub mod territory;
 #[cfg(feature = "app")]
 pub mod tones;

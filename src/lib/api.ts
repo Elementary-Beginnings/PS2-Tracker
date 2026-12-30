@@ -44,6 +44,7 @@ export const inTauri = (): boolean => "__TAURI_INTERNALS__" in window;
 
 export const api = {
   territory: (worldId: number) => invoke<Territory>("territory", { worldId }),
+  mapTerrain: (zoneId: number) => invoke<string>("map_terrain", { zoneId }),
   openMapWindow: () => invoke<void>("open_map_window"),
   getConfig: () => invoke<Config>("get_config"),
   saveConfig: (config: Config) => invoke<void>("save_config", { config }),
