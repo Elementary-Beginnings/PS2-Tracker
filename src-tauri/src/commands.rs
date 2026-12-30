@@ -1715,6 +1715,24 @@ pub async fn territory(st: S<'_>, world_id: u32) -> R<Territory> {
     Ok(t)
 }
 
+/// Terrain picture of a continent as data URL (see `terrain`). One at a time:
+/// both windows asking for the same picture download it once.
+#[tauri::command]
+pub async fn map_terrain(zone_id: u32) -> R<String> {
+    use base64::Engine as _;
+    use ps2_tracker_core::terrain;
+    static GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = GATE.lock().await;
+    let dir = terrain::cache_dir().ok_or("no cache folder")?;
+    let b = terrain::load(&dir, zone_id).await.inspect_err(|err| {
+        tracing::warn!(zone_id, error = %err, "terrain picture not loaded");
+    })?;
+    Ok(format!(
+        "data:image/webp;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(b)
+    ))
+}
+
 /// Opens the map in its own window, or brings it to the front. Async: creating
 /// a window inside a synchronous command blocks on Windows.
 #[tauri::command]

@@ -12,6 +12,7 @@
     "core:window:allow-set-always-on-top",
     "allow-get-config",
     "allow-get-snapshot",
+    "allow-map-terrain",
     "allow-territory"
   ]
 }

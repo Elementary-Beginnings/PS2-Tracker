@@ -9,7 +9,7 @@
   import raw from "./regions.json";
   import { demoTerritory } from "./demo";
   import {
-    CONTINENTS, HALF, MAP_WORLDS, SQUARE, bounds, changes, continentOf, gridOf, isFront, kind, neighbours, share, typeName,
+    CONTINENTS, HALF, MAP_WORLDS, SQUARE, bounds, changes, continentOf, drawn, gridOf, isFront, kind, neighbours, share, typeName,
     type Change, type MapData, type Region, type Territory,
   } from "./map";
 
@@ -23,8 +23,8 @@
   const FRESH_SECS = 300;
   const STORE = "map-view";
 
-  interface Prefs { world: number; zone: number; follow: boolean; lattice: boolean; grid: boolean; names: boolean; panel: boolean }
-  const prefs = $state<Prefs>({ world: 10, zone: 2, follow: true, lattice: true, grid: false, names: false, panel: true });
+  interface Prefs { world: number; zone: number; follow: boolean; terrain: boolean; lattice: boolean; grid: boolean; names: boolean; panel: boolean }
+  const prefs = $state<Prefs>({ world: 10, zone: 2, follow: true, terrain: true, lattice: true, grid: false, names: false, panel: true });
   try {
     Object.assign(prefs, JSON.parse(localStorage.getItem(STORE) ?? "{}"));
   } catch {
@@ -126,11 +126,33 @@
     const zone = prefs.zone;
     return untrack(() => {
       let s = paths.get(zone);
-      if (!s) paths.set(zone, (s = cont.regions.map((r) => ({ r, d: path(r) }))));
+      if (!s) paths.set(zone, (s = drawn(cont).map((r) => ({ r, d: path(r) }))));
       return s;
     });
   });
   const stale = $derived(live != null && now - live.fetched_at > 120);
+
+  // ---- terrain (loaded once per continent, cached by the app) ----
+  const terrains = new SvelteMap<number, string>();
+  let noTerrain = $state(false);
+  /** Browser preview only: folder with <zone>.webp. */
+  const previewTerrain = inTauri() ? null : new URLSearchParams(location.search).get("terrain");
+  async function loadTerrain(zone: number) {
+    noTerrain = false;
+    if (terrains.has(zone)) return;
+    try {
+      if (inTauri()) terrains.set(zone, await api.mapTerrain(zone));
+      else if (previewTerrain) terrains.set(zone, `${previewTerrain}/${zone}.webp`);
+    } catch {
+      if (zone === prefs.zone) noTerrain = true;
+    }
+  }
+  $effect(() => {
+    const zone = prefs.zone;
+    if (prefs.terrain) untrack(() => loadTerrain(zone));
+    else noTerrain = false;
+  });
+  const terrain = $derived(prefs.terrain ? terrains.get(prefs.zone) : undefined);
 
   function show(c: Change) {
     pick(c.zone);
@@ -256,7 +278,7 @@
   </div>
 
   <div class={["body", { wide: prefs.panel }]}>
-    <div class="view" bind:clientWidth={w} bind:clientHeight={h}>
+    <div class={["view", { sea: terrain }]} bind:clientWidth={w} bind:clientHeight={h}>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <svg
         bind:this={svg}
@@ -269,8 +291,10 @@
         onpointerup={up}
         onpointercancel={up}
         onkeydown={key}
+        class={{ terrain }}
         {@attach wheel}
       >
+        {#if terrain}<image class="ground" href={terrain} x={-HALF} y={-HALF} width={2 * HALF} height={2 * HALF} preserveAspectRatio="none" />{/if}
         {#each shapes as { r, d } (r.id)}
           {const f = $derived(owners?.[r.id] ?? 0)}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -329,6 +353,7 @@
         <button aria-label={t.map.zoomReset} title={t.map.zoomReset} disabled={zoom === 1} onclick={() => zoomBy(0.01)}><Icon name="reset" size={14} /></button>
       </div>
       <div class="layers">
+        <button class={["tg", { on: prefs.terrain }]} aria-pressed={prefs.terrain} onclick={() => (prefs.terrain = !prefs.terrain)}>{t.map.terrain}</button>
         <button class={["tg", { on: prefs.lattice }]} aria-pressed={prefs.lattice} onclick={() => (prefs.lattice = !prefs.lattice)}>{t.map.lattice}</button>
         <button class={["tg", { on: prefs.names }]} aria-pressed={prefs.names} onclick={() => (prefs.names = !prefs.names)}>{t.map.names}</button>
         <button class={["tg", { on: prefs.grid }]} aria-pressed={prefs.grid} onclick={() => (prefs.grid = !prefs.grid)}>{t.map.grid}</button>
@@ -338,6 +363,8 @@
         <div class="note" role="alert"><Icon name="alert" size={15} />{live ? t.map.outdated(ago(live.fetched_at, now)) : t.map.unavailable} <button onclick={refresh}>{t.map.retry}</button></div>
       {:else if !live}
         <div class="note" role="status">{t.map.loading}</div>
+      {:else if noTerrain}
+        <div class="note" role="status">{t.map.terrainFailed} <button onclick={() => loadTerrain(prefs.zone)}>{t.map.retry}</button></div>
       {/if}
     </div>
 
@@ -520,6 +547,48 @@
   }
   .region:hover {
     fill: color-mix(in srgb, var(--fc) 50%, var(--bg));
+  }
+  /* the colour of the sea in the pictures */
+  .view.sea {
+    background: #060f11;
+  }
+  .ground {
+    pointer-events: none;
+  }
+  /* over the terrain: a tint and a line in the colour of the owner */
+  .terrain .region {
+    fill: color-mix(in srgb, var(--fc) 30%, transparent);
+    stroke: color-mix(in srgb, var(--fc) 70%, #000);
+  }
+  .terrain .region:hover {
+    fill: color-mix(in srgb, var(--fc) 46%, transparent);
+  }
+  .terrain .link {
+    stroke: color-mix(in srgb, var(--fc) 65%, #fff);
+    opacity: 1;
+  }
+  /* the pictures are the same in both colour schemes */
+  .terrain .name,
+  .terrain .gt {
+    fill: #fff;
+    stroke: #0b0e13;
+    stroke-width: 3px;
+    paint-order: stroke;
+    vector-effect: non-scaling-stroke;
+  }
+  .terrain .gl {
+    stroke: #fff;
+    opacity: 0.25;
+  }
+  .terrain .base {
+    stroke: #0b0e13;
+  }
+  .terrain .outline {
+    stroke: #fff;
+  }
+  .terrain .fresh,
+  .terrain .link.front {
+    stroke: #ffc93c;
   }
   .outline,
   .fresh {

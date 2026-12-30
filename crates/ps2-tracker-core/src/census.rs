@@ -745,7 +745,10 @@ fn parse_outfit_members(rows: &[Value]) -> Vec<OutfitMember> {
 /// grows past `max` bytes (also when no or a wrong Content-Length is sent).
 /// Errors carry no URL (it contains the service ID).
 #[cfg(feature = "app")]
-async fn read_limited(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, CensusError> {
+pub(crate) async fn read_limited(
+    mut resp: reqwest::Response,
+    max: usize,
+) -> Result<Vec<u8>, CensusError> {
     let too_large = || CensusError::Shape(format!("response larger than {max} bytes"));
     if resp.content_length().is_some_and(|n| n > max as u64) {
         return Err(too_large());

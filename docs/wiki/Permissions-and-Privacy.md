@@ -16,12 +16,13 @@ X11/XWayland it reads window titles and classes to recognise the game window.
 
 ## Network
 
-**Hosts contacted** – two always, the others only after opt-in, all fixed in the code (the online sync address can be changed in the settings):
+**Hosts contacted** – two always, one when the map is opened, the others only after opt-in, all fixed in the code (the online sync address can be changed in the settings):
 
 | Host | Protocol | Purpose | Code |
 |---|---|---|---|
 | `census.daybreakgames.com` | HTTPS (REST) | character search, names of weapons/vehicles, lifetime values, shots fired and hits per weapon; the six official class icons (`/files/ps2/images/static/<id>.png`, once, then cached) | `crates/ps2-tracker-core/src/census.rs` (`CENSUS_BASE`, `static_image`), `class_icons.rs` |
 | `push.planetside2.com` | WSS (WebSocket) | events (kills, deaths, login …) of the own characters and the squad members | `crates/ps2-tracker-core/src/ess.rs` (`ESS_URL`) |
+| `playerguide.elme.games` | HTTPS | terrain pictures behind the map, one per continent when it is first shown, then cached; not with *Terrain* switched off on the map | `crates/ps2-tracker-core/src/terrain.rs` (`BASE`) |
 | `github.com` (release downloads, redirected to GitHub's download host) | HTTPS | **only after opt-in** (“Check for updates on start”) or “Check now”: `latest.json` of the updater, after confirmation the signed file | `src-tauri/tauri.conf.json` (`plugins.updater.endpoints`), `src-tauri/src/update.rs` |
 | `stats.elme.games` | HTTPS | **only after opt-in** (*Settings → Online sync*) and sign-in: sign-in, token refresh, upload of finished sessions of the own characters (see [Online sync](#online-sync-optional)) | `crates/ps2-tracker-core/src/online_sync/` (`DEFAULT_API_BASE`, `api.rs`) |
 | `discord.com` | HTTPS, in the **browser** | only when you click *Sign in with Discord*: the tracker opens Discord's authorization page in the system browser; the app itself sends nothing to Discord | `online_sync/mod.rs` (`authorize_url`), `src-tauri/src/sync.rs` (`open_url`) |
@@ -30,7 +31,8 @@ The app opens no other connections. There is **no telemetry, no update check, no
 analytics, no crash reports**:
 
 - HTTP clients (`reqwest`) are created only in `census.rs`
-  (`CensusClient::with_base`) and, for the optional online sync, in
+  (`CensusClient::with_base`), in `terrain.rs` (`download`, only for a terrain
+  picture that is not cached yet) and, for the optional online sync, in
   `online_sync/api.rs` (`SyncApi::new`, its own client, used only while online
   sync is on). The only WebSocket is in `ess.rs`
   (`tokio_tungstenite::connect_async`).
@@ -75,6 +77,14 @@ limiter) and downloads `https://census.daybreakgames.com/files/ps2/images/static
 and 256×256), keeps it in the cache folder and hands it to the windows as a
 `data:` URL. The CSP stays unchanged: no image host is allowed in it. Switched
 off, nothing is asked and the own weapon symbol stays.
+
+**Map terrain** (`terrain.rs`, command `map_terrain`): the first time a continent
+is shown on the map, the backend downloads
+`https://playerguide.elme.games/assets/images/maps/<continent>.webp`. The request
+carries nothing but the app version in the user agent; as with every connection
+the server sees the IP address. Accepted only without redirect, at most 2 MB, a
+complete square WebP picture of at most 4096×4096 pixels; it is kept in the cache
+folder and handed to the windows as a `data:` URL, so the CSP stays unchanged.
 
 **Other players in the kill feed** (`census.rs`, `character_details`): the
 batched name lookup (below) also asks for battle rank, ASP level, outfit tag
@@ -212,6 +222,7 @@ The app reads and writes only in its own folders
 | Log (`ps2-tracker.log`, previous run `.log.1`) | `$XDG_STATE_HOME/ps2-tracker/` | `~/.var/app/dev.herz.Ps2Tracker/.local/state/ps2-tracker/` | `%APPDATA%\ps2-tracker\` |
 | Class icons from Census (cache, can be deleted) | `$XDG_CACHE_HOME/ps2-tracker/class-icons/` | `~/.var/app/dev.herz.Ps2Tracker/cache/ps2-tracker/class-icons/` | `%LOCALAPPDATA%\ps2-tracker\cache\class-icons\` |
 | Weapon pictures from Census (cache, can be deleted) | `$XDG_CACHE_HOME/ps2-tracker/weapon-icons/` | `~/.var/app/dev.herz.Ps2Tracker/cache/ps2-tracker/weapon-icons/` | `%LOCALAPPDATA%\ps2-tracker\cache\weapon-icons\` |
+| Terrain pictures of the map (cache, can be deleted) | `$XDG_CACHE_HOME/ps2-tracker/map-terrain/` | `~/.var/app/dev.herz.Ps2Tracker/cache/ps2-tracker/map-terrain/` | `%LOCALAPPDATA%\ps2-tracker\cache\map-terrain\` |
 
 - **Service ID:** your own ID only in `config.toml` (empty = default). The file
   is created with mode **0600** when saving (`config.rs`, `Config::save`:
