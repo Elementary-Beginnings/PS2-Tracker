@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "map",
+  "description": "Map window: read only; may switch itself to full screen and on top",
+  "windows": [
+    "map"
+  ],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-set-always-on-top",
+    "allow-get-config",
+    "allow-get-snapshot",
+    "allow-territory"
+  ]
+}

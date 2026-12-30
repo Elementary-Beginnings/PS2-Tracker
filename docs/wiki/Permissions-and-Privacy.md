@@ -82,6 +82,10 @@ and name and the lifetime kills/deaths (`c:resolve=outfit`, `c:join=characters_s
 in the same request; the details are kept in memory for the run only (at most
 4000 players), the names are stored as before.
 
+**Map** (`src-tauri/src/commands.rs`, `territory`): while a map is visible the app
+asks Census every 30 seconds who holds the bases of the chosen server (`map` with
+the server and continent IDs). No character is part of the request.
+
 **Name lookup through Census** (`src-tauri/src/engine.rs`, `resolve`,
 `resolve_feed_names`): for kills, deaths and vehicles the app requests the names
 of the characters and weapons involved (bulk request `character` or `item`, at

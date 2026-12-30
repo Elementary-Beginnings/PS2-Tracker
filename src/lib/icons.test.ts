@@ -37,7 +37,7 @@ describe("icons", () => {
   it("gives every navigation entry its own icon", () => {
     const app = readFileSync(new URL("../main/App.svelte", import.meta.url), "utf8") as string;
     const used = [...app.matchAll(/\{ id: "[a-z]+", label: t\.nav\.[a-zA-Z]+, icon: "([a-zA-Z]+)" \}/g)].map((m) => m[1] ?? "");
-    expect(used.length).toBe(9);
+    expect(used.length).toBe(10);
     expect(new Set(used).size).toBe(used.length);
     for (const name of used) expect(Object.keys(icons)).toContain(name);
   });

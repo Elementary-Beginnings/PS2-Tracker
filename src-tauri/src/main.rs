@@ -14,6 +14,7 @@ mod discord;
 mod engine;
 mod focus;
 mod hotkeys;
+mod map_window;
 mod obs;
 mod open_source;
 mod save_target;
@@ -581,6 +582,8 @@ fn main() {
             commands::sync_open_privacy,
             commands::sync_characters,
             commands::weapon_icon,
+            commands::territory,
+            commands::open_map_window,
             commands::sync_add_character,
             commands::sync_set_main,
             commands::sync_remove_character,
@@ -624,6 +627,11 @@ fn main() {
             for a in hotkeys::from_args(&start_args) {
                 hotkeys::run(&handle, a, "cli");
             }
+            if state.cfg().ui.map_at_start
+                && let Err(e) = map_window::open(&handle, false)
+            {
+                tracing::warn!(error = %e, "map window not opened");
+            }
             engine::spawn_ticker(&handle);
             sync::start(&handle, &state);
             focus::spawn_watcher(&handle);
@@ -640,6 +648,11 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == map_window::LABEL
+                && let WindowEvent::CloseRequested { .. } = event
+            {
+                map_window::remember(window.app_handle());
+            }
             // closing the main window minimizes to the tray; without a
             // visible tray it quits (otherwise the app would run on unseen)
             if window.label() == "main"
@@ -660,6 +673,7 @@ fn main() {
 
     app.run(|handle, event| {
         if let RunEvent::ExitRequested { .. } = event {
+            map_window::remember(handle);
             engine::shutdown(handle);
         }
     });

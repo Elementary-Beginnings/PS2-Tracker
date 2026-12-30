@@ -30,6 +30,7 @@ und die Oberfläche der App sind englisch.
 - **Overlay** über dem Spiel, direkt an Ort und Stelle verschiebbar (Strg+F2), OBS-Browserquelle – [Overlay and Move Mode](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Overlay-and-Move-Mode)
 - **Crosshair**-Fenster mit eingebauten und eigenen PNGs und Treffer-Feedback – [Crosshair](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Crosshair)
 - **Voice-Packs**: offenes Format und Recursion-`.rtst_vpk` – [Voice Packs](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Voice-Packs)
+- **Karte** aller Kontinente mit Besitzern, Lattice und Eroberungen, als eigenes Fenster für den zweiten Bildschirm – [Map](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Map)
 - **Squad und Outfit** mitverfolgen, „Squad top 3“ im Overlay – [Squad and Outfit Tracking](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Squad-and-Outfit-Tracking)
 - **Discord Rich Presence** (optional) – [Discord Rich Presence](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Discord-Rich-Presence)
 - **Online-Sync** für ELME-Mitglieder (Opt-in, standardmäßig aus): abgeschlossene Sessions zu stats.elme.games, Anmeldung mit Discord, Token im Schlüsselbund des Systems – [Online Sync](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Online-Sync)

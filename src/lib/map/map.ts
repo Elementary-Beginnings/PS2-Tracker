@@ -1,0 +1,157 @@
+// Map model: regions and lattice (regions.json) and what the views derive from
+// the live control. No DOM here, so it can be tested.
+//
+// regions.json comes from the Daybreak Census API (map_region, map_hex,
+// facility_link). Coordinates in metres, [east, north]; every continent spans
+// -4096..4096. The in-game grid has 16 × 16 squares of 512 m: A–P from west to
+// east, 1–16 from north to south.
+
+export interface Region {
+  id: number;
+  /** Name of the base, "" for territory without one. */
+  n: string;
+  /** Census facility type, 0 without a base. */
+  t: number;
+  p: [number, number] | null;
+  /** Outlines (closed). */
+  o: [number, number][][];
+}
+export interface Continent {
+  regions: Region[];
+  /** Lattice: pairs of indexes into `regions`. */
+  links: [number, number][];
+}
+export type MapData = Record<number, Continent>;
+/** Region id → faction (1 VS, 2 NC, 3 TR, 4 NSO). */
+export type Owners = Record<number, number>;
+export interface Territory {
+  world_id: number;
+  fetched_at: number;
+  zones: Record<number, Owners>;
+}
+export interface Change {
+  zone: number;
+  region: number;
+  from: number | null;
+  to: number;
+  at: number;
+}
+
+export const HALF = 4096;
+export const SQUARE = 512;
+export const WARPGATE = 7;
+
+export const CONTINENTS = [
+  { id: 2, name: "Indar" },
+  { id: 4, name: "Hossin" },
+  { id: 6, name: "Amerish" },
+  { id: 8, name: "Esamir" },
+  { id: 344, name: "Oshur" },
+] as const;
+
+/** Servers with a map in Census. */
+export const MAP_WORLDS = [10, 1, 40, 19] as const;
+
+const TYPES: Record<number, string> = {
+  2: "Amp Station",
+  3: "Bio Lab",
+  4: "Tech Plant",
+  5: "Large Outpost",
+  6: "Small Outpost",
+  7: "Warpgate",
+  8: "Interlink Facility",
+  9: "Construction Outpost",
+  11: "Containment Site",
+  12: "Trident Relay",
+  13: "Seapost",
+  14: "Large CTF Outpost",
+  15: "Small CTF Outpost",
+  16: "Amp Station (CTF)",
+  17: "Construction Outpost (CTF)",
+};
+export const typeName = (t: number): string => TYPES[t] ?? "Territory";
+
+export type Kind = "gate" | "major" | "large" | "small";
+export function kind(t: number): Kind {
+  if (t === WARPGATE) return "gate";
+  if ([2, 3, 4, 11, 12, 14, 16].includes(t)) return "major";
+  if (t === 5 || t === 8) return "large";
+  return "small";
+}
+
+export function gridOf([east, north]: [number, number]): string {
+  const clamp = (v: number) => Math.max(0, Math.min(15, v));
+  const col = clamp(Math.floor((east + HALF) / SQUARE));
+  const row = clamp(Math.floor((HALF - north) / SQUARE));
+  return `${"ABCDEFGHIJKLMNOP"[col]}${row + 1}`;
+}
+
+/** Instanced zones carry the continent in the low 16 bits. */
+export function continentOf(zone: number | null | undefined): number | null {
+  const id = (zone ?? 0) & 0xffff;
+  return CONTINENTS.some((c) => c.id === id) ? id : null;
+}
+
+/** Centre and size of the land in map units (y down, as in the SVG). */
+export function bounds(c: Continent): { x: number; y: number; w: number; h: number } {
+  let [x0, y0, x1, y1] = [HALF, HALF, -HALF, -HALF];
+  for (const r of c.regions)
+    for (const loop of r.o)
+      for (const [e, n] of loop) {
+        x0 = Math.min(x0, e);
+        x1 = Math.max(x1, e);
+        y0 = Math.min(y0, -n);
+        y1 = Math.max(y1, -n);
+      }
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
+}
+
+export interface Share {
+  /** Bases held by VS, NC, TR; warpgates do not count. */
+  held: [number, number, number];
+  total: number;
+  /** The faction that holds every base. */
+  locked: number | null;
+}
+export function share(c: Continent, owners: Owners | undefined): Share {
+  const held: [number, number, number] = [0, 0, 0];
+  let total = 0;
+  for (const r of c.regions) {
+    const f = owners?.[r.id];
+    if (!r.t || r.t === WARPGATE || !f) continue;
+    total++;
+    if (f <= 3) held[f - 1]!++;
+  }
+  const i = held.findIndex((n) => n === total && total > 0);
+  return { held, total, locked: i < 0 ? null : i + 1 };
+}
+
+/** Bases linked to `index`. */
+export function neighbours(c: Continent, index: number): Region[] {
+  return c.links.flatMap(([a, b]) => (a === index ? [c.regions[b]!] : b === index ? [c.regions[a]!] : []));
+}
+
+/** A lattice link between two factions: this is where the fights are. */
+export function isFront(a: number | undefined, b: number | undefined): boolean {
+  return !!a && !!b && a !== b;
+}
+
+/** Bases that changed hands between two answers for the same server. */
+export function changes(prev: Territory | null, next: Territory, data: MapData): Change[] {
+  if (!prev || prev.world_id !== next.world_id) return [];
+  const out: Change[] = [];
+  for (const { id: zone } of CONTINENTS) {
+    const before = prev.zones[zone];
+    const after = next.zones[zone];
+    // a continent missing in one answer is a gap in the data, not a capture
+    if (!before || !after) continue;
+    for (const r of data[zone]?.regions ?? []) {
+      const to = after[r.id];
+      const from = before[r.id] ?? null;
+      // warpgates move when a continent opens again: no capture
+      if (!r.t || r.t === WARPGATE || !to || to === from) continue;
+      out.push({ zone, region: r.id, from, to, at: next.fetched_at });
+    }
+  }
+  return out;
+}

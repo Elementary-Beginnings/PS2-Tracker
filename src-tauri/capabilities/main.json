@@ -39,6 +39,8 @@
     "allow-sync-open-privacy",
     "allow-sync-characters",
     "allow-weapon-icon",
+    "allow-territory",
+    "allow-open-map-window",
     "allow-sync-add-character",
     "allow-sync-set-main",
     "allow-sync-remove-character",

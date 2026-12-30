@@ -1,0 +1,749 @@
+<script lang="ts">
+  import { onMount, untrack, type Snippet } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
+  import { t } from "../i18n";
+  import { api, errorText, inTauri, on } from "../api";
+  import { ago, faction, worldName } from "../format";
+  import type { Snapshot } from "../types";
+  import Icon from "../Icon.svelte";
+  import raw from "./regions.json";
+  import { demoTerritory } from "./demo";
+  import {
+    CONTINENTS, HALF, MAP_WORLDS, SQUARE, bounds, changes, continentOf, gridOf, isFront, kind, neighbours, share, typeName,
+    type Change, type MapData, type Region, type Territory,
+  } from "./map";
+
+  /** The map with its bar and side panel; `actions`: buttons at the end of the bar. */
+  let { snapshot, actions }: { snapshot: Snapshot | null; actions?: Snippet } = $props();
+
+  const data = raw as unknown as MapData;
+  const REFRESH_MS = 30_000;
+  /** Captures stay in the list for an hour and are marked on the map for five minutes. */
+  const KEEP_SECS = 3600;
+  const FRESH_SECS = 300;
+  const STORE = "map-view";
+
+  interface Prefs { world: number; zone: number; follow: boolean; lattice: boolean; grid: boolean; names: boolean; panel: boolean }
+  const prefs = $state<Prefs>({ world: 10, zone: 2, follow: true, lattice: true, grid: false, names: false, panel: true });
+  try {
+    Object.assign(prefs, JSON.parse(localStorage.getItem(STORE) ?? "{}"));
+  } catch {
+    // no storage or damaged: defaults
+  }
+  if (!MAP_WORLDS.some((w) => w === prefs.world)) prefs.world = 10;
+  prefs.zone = continentOf(prefs.zone) ?? 2;
+  $effect(() => {
+    const s = JSON.stringify(prefs);
+    try {
+      localStorage.setItem(STORE, s);
+    } catch {
+      // not saved: only the settings of this view are lost
+    }
+  });
+
+  // ---- live control ----
+  let live = $state.raw<Territory | null>(null);
+  let error = $state<string | null>(null);
+  let now = $state(Date.now() / 1000);
+  let log = $state.raw<Change[]>([]);
+  let demoStep = 0;
+  /** The newest request wins (server changed while one was under way). */
+  let request = 0;
+
+  async function refresh() {
+    const mine = ++request;
+    const world = prefs.world;
+    try {
+      const next = inTauri() ? await api.territory(world) : demoTerritory(data, world, demoStep++);
+      if (mine !== request) return;
+      if (live?.world_id === world && next.fetched_at === live.fetched_at) return;
+      log = [...changes(live, next, data), ...log].filter((c) => c.at > next.fetched_at - KEEP_SECS);
+      live = next;
+      error = null;
+    } catch (e) {
+      if (mine === request) error = errorText(e);
+    }
+  }
+
+  $effect(() => {
+    void prefs.world;
+    untrack(() => {
+      live = null;
+      log = [];
+      error = null;
+      refresh();
+    });
+  });
+
+  onMount(() => {
+    // hidden (other page, minimized): no requests
+    const poll = setInterval(() => !document.hidden && refresh(), REFRESH_MS);
+    const clock = setInterval(() => (now = Date.now() / 1000), 5000);
+    const shown = () => !document.hidden && refresh();
+    document.addEventListener("visibilitychange", shown);
+    // another service ID or a new connection: try again at once
+    const un = inTauri() ? on("config-changed", () => refresh()) : null;
+    return () => {
+      clearInterval(poll);
+      clearInterval(clock);
+      document.removeEventListener("visibilitychange", shown);
+      un?.then((f) => f());
+    };
+  });
+
+  // ---- follow the running session ----
+  const here = $derived(continentOf(snapshot?.zone_id));
+  $effect(() => {
+    if (!prefs.follow) return;
+    const world = snapshot?.world_id;
+    if (world != null && MAP_WORLDS.some((w) => w === world)) prefs.world = world;
+    if (here != null) prefs.zone = here;
+  });
+  function pick(zone: number) {
+    if (zone === prefs.zone) return;
+    // choosing another continent by hand ends following, else it jumps back
+    if (here != null && zone !== here) prefs.follow = false;
+    prefs.zone = zone;
+  }
+  function pickWorld(world: number) {
+    if (snapshot?.world_id != null && world !== snapshot.world_id) prefs.follow = false;
+    prefs.world = world;
+  }
+
+  // ---- the shown continent ----
+  const cont = $derived(data[prefs.zone]!);
+  const contName = $derived(CONTINENTS.find((c) => c.id === prefs.zone)!.name);
+  const owners = $derived(live?.zones[prefs.zone]);
+  const shares = $derived(new Map<number, ReturnType<typeof share>>(CONTINENTS.map((c) => [c.id, share(data[c.id]!, live?.zones[c.id])])));
+  const fresh = $derived(new Set(log.filter((c) => c.zone === prefs.zone && c.at > now - FRESH_SECS).map((c) => c.region)));
+  let selectedId = $state<number | null>(null);
+  const selIndex = $derived(cont.regions.findIndex((r) => r.id === selectedId));
+  const selected = $derived(selIndex < 0 ? null : cont.regions[selIndex]!);
+  const linked = $derived(selIndex < 0 ? [] : neighbours(cont, selIndex));
+  const path = (r: Region) => r.o.map((l) => `M${l.map(([e, n]) => `${e} ${-n}`).join("L")}Z`).join("");
+  const paths = new SvelteMap<number, { r: Region; d: string }[]>();
+  const shapes = $derived.by(() => {
+    const zone = prefs.zone;
+    return untrack(() => {
+      let s = paths.get(zone);
+      if (!s) paths.set(zone, (s = cont.regions.map((r) => ({ r, d: path(r) }))));
+      return s;
+    });
+  });
+  const stale = $derived(live != null && now - live.fetched_at > 120);
+
+  function show(c: Change) {
+    pick(c.zone);
+    selectedId = c.region;
+  }
+
+  // ---- pan and zoom ----
+  let w = $state(0);
+  let h = $state(0);
+  /** The continents fill only part of their square: fit the land, not the sea. */
+  const box = $derived(bounds(cont));
+  const fit = $derived(Math.max((box.w + 500) / Math.max(1, w), (box.h + 700) / Math.max(1, h)));
+  let zoom = $state(1);
+  let cx = $state(0);
+  let cy = $state(0);
+  /** Metres per pixel. */
+  const k = $derived(fit / zoom);
+  $effect(() => {
+    void prefs.zone;
+    zoom = 1;
+    cx = box.x;
+    cy = box.y;
+  });
+  function clampView() {
+    const lx = Math.max(0, (fit * w - w * k) / 2);
+    const ly = Math.max(0, (fit * h - h * k) / 2);
+    cx = Math.max(box.x - lx, Math.min(box.x + lx, cx));
+    cy = Math.max(box.y - ly, Math.min(box.y + ly, cy));
+  }
+  let svg = $state<SVGSVGElement>();
+  function zoomBy(f: number, at?: { x: number; y: number }) {
+    const next = Math.max(1, Math.min(12, zoom * f));
+    if (at && svg) {
+      const b = svg.getBoundingClientRect();
+      const dx = at.x - b.left - w / 2;
+      const dy = at.y - b.top - h / 2;
+      cx += dx * (k - fit / next);
+      cy += dy * (k - fit / next);
+    }
+    zoom = next;
+    clampView();
+  }
+  let drag: { id: number; x: number; y: number; moved: boolean } | null = null;
+  function down(e: PointerEvent) {
+    if (e.button === 0) drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+  }
+  function move(e: PointerEvent) {
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) svg?.setPointerCapture(e.pointerId);
+    drag = { ...drag, x: e.clientX, y: e.clientY, moved: true };
+    cx -= dx * k;
+    cy -= dy * k;
+    clampView();
+  }
+  let dragged = false;
+  function up() {
+    dragged = drag?.moved ?? false;
+    drag = null;
+  }
+  function choose(id: number) {
+    // the click after a drag selects nothing
+    if (!dragged) selectedId = selectedId === id ? null : id;
+    dragged = false;
+  }
+  function key(e: KeyboardEvent) {
+    const step = 60 * k;
+    if (e.key === "+" || e.key === "=") zoomBy(1.4);
+    else if (e.key === "-") zoomBy(1 / 1.4);
+    else if (e.key === "0") zoomBy(0.01);
+    else if (e.key === "ArrowLeft") cx -= step;
+    else if (e.key === "ArrowRight") cx += step;
+    else if (e.key === "ArrowUp") cy -= step;
+    else if (e.key === "ArrowDown") cy += step;
+    else return;
+    e.preventDefault();
+    clampView();
+  }
+  /** Wheel listener that may call preventDefault (Svelte's are passive). */
+  function wheel(node: SVGSVGElement) {
+    const f = (e: WheelEvent) => {
+      e.preventDefault();
+      zoomBy(e.deltaY > 0 ? 1 / 1.2 : 1.2, { x: e.clientX, y: e.clientY });
+    };
+    node.addEventListener("wheel", f, { passive: false });
+    return () => node.removeEventListener("wheel", f);
+  }
+
+  const named = (r: Region) => {
+    if (!r.p) return false;
+    const kd = kind(r.t);
+    return prefs.names || r.id === selectedId || fresh.has(r.id) || kd === "major" || kd === "gate" || (kd === "large" ? k < 7.5 : k < 4.5);
+  };
+  const pct = (n: number, total: number) => (total ? Math.round((n * 100) / total) : 0);
+  const regionName = (zone: number, id: number) => data[zone]?.regions.find((r) => r.id === id)?.n ?? "?";
+  const lines = Array.from({ length: 15 }, (_, i) => -HALF + (i + 1) * SQUARE);
+</script>
+
+<div class="map">
+  <div class="bar">
+    <div class="conts" role="tablist" aria-label={t.map.continents}>
+      {#each CONTINENTS as c (c.id)}
+        {const s = $derived(shares.get(c.id)!)}
+        <button role="tab" aria-selected={prefs.zone === c.id} class={["cont", { on: prefs.zone === c.id }]} onclick={() => pick(c.id)}>
+          <span class="cn">
+            {#if here === c.id}<span class="you" title={t.map.youAreHere}></span>{/if}{c.name}{#if s.locked}<span class="lock" style:color="var(--f{s.locked})" title={t.map.lockedBy(faction(s.locked).name)}><Icon name="lock" size={12} /></span>{/if}
+          </span>
+          <span class="share" aria-hidden="true">
+            {#each s.held as n, i (i)}{#if n}<i style:flex={n} style:background="var(--f{i + 1})"></i>{/if}{/each}
+          </span>
+        </button>
+      {/each}
+    </div>
+    <div class="tools">
+      <select aria-label={t.map.server} value={prefs.world} onchange={(e) => pickWorld(Number(e.currentTarget.value))}>
+        {#each MAP_WORLDS as id (id)}<option value={id}>{worldName(id)}</option>{/each}
+      </select>
+      <button class={["tg", { on: prefs.follow }]} aria-pressed={prefs.follow} title={t.map.followHint} onclick={() => (prefs.follow = !prefs.follow)}><Icon name="crosshair" size={15} />{t.map.follow}</button>
+      {@render actions?.()}
+    </div>
+  </div>
+
+  <div class={["body", { wide: prefs.panel }]}>
+    <div class="view" bind:clientWidth={w} bind:clientHeight={h}>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <svg
+        bind:this={svg}
+        role="application"
+        aria-label={t.map.label(contName)}
+        tabindex="0"
+        viewBox="{cx - (w * k) / 2} {cy - (h * k) / 2} {w * k} {h * k}"
+        onpointerdown={down}
+        onpointermove={move}
+        onpointerup={up}
+        onpointercancel={up}
+        onkeydown={key}
+        {@attach wheel}
+      >
+        {#each shapes as { r, d } (r.id)}
+          {const f = $derived(owners?.[r.id] ?? 0)}
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <path {d} class={["region", { sel: r.id === selectedId }]} style:--fc={f ? `var(--f${f})` : "var(--muted)"} onclick={() => choose(r.id)} />
+        {/each}
+        {#each shapes as { r, d } (r.id)}
+          {#if fresh.has(r.id)}<path {d} class="fresh" />{/if}
+        {/each}
+        {#if selected}<path d={path(selected)} class="outline" />{/if}
+        {#if prefs.grid}
+          {#each lines as v (v)}
+            <line class="gl" x1={v} y1={-HALF} x2={v} y2={HALF} /><line class="gl" x1={-HALF} y1={v} x2={HALF} y2={v} />
+          {/each}
+          {#each [-HALF, ...lines] as v, i (v)}
+            <text class="gt" x={v + SQUARE / 2} y={Math.max(-HALF, cy - (h * k) / 2) + 14 * k} font-size={11 * k}>{"ABCDEFGHIJKLMNOP"[i]}</text>
+            <text class="gt" x={Math.max(-HALF, cx - (w * k) / 2) + 12 * k} y={v + SQUARE / 2 + 4 * k} font-size={11 * k}>{i + 1}</text>
+          {/each}
+        {/if}
+        {#if prefs.lattice}
+          {#each cont.links as [a, b] (`${a}-${b}`)}
+            {const ra = $derived(cont.regions[a]!)}
+            {const rb = $derived(cont.regions[b]!)}
+            {const fa = $derived(owners?.[ra.id])}
+            <line
+              class={["link", { front: isFront(fa, owners?.[rb.id]) }]}
+              style:--fc={fa ? `var(--f${fa})` : "var(--muted)"}
+              x1={ra.p![0]} y1={-ra.p![1]} x2={rb.p![0]} y2={-rb.p![1]}
+            />
+          {/each}
+        {/if}
+        <g class="bases">
+          {#each cont.regions as r (r.id)}
+            {#if r.p}
+              {const kd = $derived(kind(r.t))}
+              {const s = $derived((kd === "gate" ? 7 : kd === "major" ? 5.5 : kd === "large" ? 4.5 : 3) * k)}
+              {const f = $derived(owners?.[r.id] ?? 0)}
+              {#if kd === "major"}
+                <rect class="base" style:fill={f ? `var(--f${f})` : null} x={r.p[0] - s} y={-r.p[1] - s} width={2 * s} height={2 * s} transform="rotate(45 {r.p[0]} {-r.p[1]})" />
+              {:else}
+                <circle class="base" style:fill={f ? `var(--f${f})` : null} cx={r.p[0]} cy={-r.p[1]} r={s} />
+              {/if}
+            {/if}
+          {/each}
+          {#each cont.regions as r (r.id)}
+            {#if named(r)}
+              {const kd = $derived(kind(r.t))}
+              <text class="name n-{kd}" x={r.p![0]} y={-r.p![1] - (kd === "small" ? 7 : 11) * k} font-size={(kd === "small" ? 10 : kd === "large" ? 11 : 12.5) * k}>{r.n}</text>
+            {/if}
+          {/each}
+        </g>
+      </svg>
+
+      <div class="zoom">
+        <button aria-label={t.map.zoomIn} title={t.map.zoomIn} onclick={() => zoomBy(1.5)}>+</button>
+        <button aria-label={t.map.zoomOut} title={t.map.zoomOut} onclick={() => zoomBy(1 / 1.5)}>−</button>
+        <button aria-label={t.map.zoomReset} title={t.map.zoomReset} disabled={zoom === 1} onclick={() => zoomBy(0.01)}><Icon name="reset" size={14} /></button>
+      </div>
+      <div class="layers">
+        <button class={["tg", { on: prefs.lattice }]} aria-pressed={prefs.lattice} onclick={() => (prefs.lattice = !prefs.lattice)}>{t.map.lattice}</button>
+        <button class={["tg", { on: prefs.names }]} aria-pressed={prefs.names} onclick={() => (prefs.names = !prefs.names)}>{t.map.names}</button>
+        <button class={["tg", { on: prefs.grid }]} aria-pressed={prefs.grid} onclick={() => (prefs.grid = !prefs.grid)}>{t.map.grid}</button>
+        <button class={["tg", { on: prefs.panel }]} aria-pressed={prefs.panel} onclick={() => (prefs.panel = !prefs.panel)}>{t.map.panel}</button>
+      </div>
+      {#if error}
+        <div class="note" role="alert"><Icon name="alert" size={15} />{live ? t.map.outdated(ago(live.fetched_at, now)) : t.map.unavailable} <button onclick={refresh}>{t.map.retry}</button></div>
+      {:else if !live}
+        <div class="note" role="status">{t.map.loading}</div>
+      {/if}
+    </div>
+
+    {#if prefs.panel}
+      {const s = $derived(shares.get(prefs.zone)!)}
+      <aside>
+        <section>
+          <h2>{contName}</h2>
+          {#if s.locked}<p class="small muted">{t.map.lockedBy(faction(s.locked).name)}</p>{/if}
+          {#each s.held as n, i (i)}
+            <div class="row">
+              <span class="fac" style:--fc="var(--f{i + 1})">{faction(i + 1).short}</span>
+              <span class="meter"><i style:width="{pct(n, s.total)}%" style:background="var(--f{i + 1})"></i></span>
+              <span class="num">{pct(n, s.total)} %</span>
+              <span class="num muted small">{n}</span>
+            </div>
+          {/each}
+        </section>
+
+        {#if selected}
+          {const f = $derived(owners?.[selected.id])}
+          <section aria-live="polite">
+            <div class="sh"><h2>{selected.n || t.map.territory}</h2><button class="close" aria-label={t.map.close} onclick={() => (selectedId = null)}><Icon name="x" size={14} /></button></div>
+            <p class="small muted">{typeName(selected.t)}{selected.p ? ` · ${gridOf(selected.p)}` : ""}</p>
+            {#if f}<p><span class="fac" style:--fc="var(--f{f})">{faction(f).short}</span> {t.map.heldBy(faction(f).name)}</p>{/if}
+            {#if linked.length}
+              <h3>{t.map.linked}</h3>
+              <ul>
+                {#each linked as r (r.id)}
+                  {const lf = $derived(owners?.[r.id])}
+                  <li><button class="item" onclick={() => (selectedId = r.id)}>
+                    <span class="fac" style:--fc={lf ? `var(--f${lf})` : "var(--muted)"}>{lf ? faction(lf).short : "?"}</span><span class="cut">{r.n}</span>{#if isFront(f, lf)}<span class="badge">{t.map.front}</span>{/if}
+                  </button></li>
+                {/each}
+              </ul>
+            {/if}
+          </section>
+        {/if}
+
+        <section class="log">
+          <h2>{t.map.captures}</h2>
+          {#if log.length}
+            <ul>
+              {#each log.slice(0, 40) as c (`${c.region}-${c.at}`)}
+                <li><button class="item" onclick={() => show(c)}>
+                  <span class="fac" style:--fc="var(--f{c.to})">{faction(c.to).short}</span>
+                  <span class="cap"><span>{regionName(c.zone, c.region)}</span><span class="small muted">{CONTINENTS.find((x) => x.id === c.zone)?.name}{c.from ? ` · ${t.map.from(faction(c.from).short)}` : ""} · {ago(c.at, now)}</span></span>
+                </button></li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="small muted">{t.map.noCaptures}</p>
+          {/if}
+        </section>
+        {#if live}<p class={["small foot", stale ? "warn" : "muted"]}>{t.map.updated(ago(live.fetched_at, now))}</p>{/if}
+      </aside>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .map {
+    --f1: #a06bf0;
+    --f2: #3d8fe8;
+    --f3: #e0484d;
+    --f4: #9aa3ae;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    gap: var(--s1);
+  }
+  .bar,
+  .tools,
+  .layers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .bar {
+    justify-content: space-between;
+    gap: var(--s1) var(--s2);
+  }
+  .conts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .cont {
+    display: grid;
+    gap: 5px;
+    min-width: 92px;
+    padding: 7px 10px;
+    text-align: left;
+  }
+  .cont.on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  }
+  .cn {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    font-weight: 600;
+  }
+  .lock {
+    display: inline-flex;
+    margin-left: auto;
+  }
+  .you {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .share {
+    display: flex;
+    gap: 1px;
+    height: 4px;
+    border-radius: 2px;
+    overflow: hidden;
+    background: var(--line);
+  }
+  .tg {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    color: var(--muted);
+  }
+  .tg.on {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s1);
+    min-height: 0;
+  }
+  .body.wide {
+    grid-template-columns: minmax(0, 1fr) 264px;
+  }
+  .view {
+    position: relative;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg-2);
+  }
+  svg[role="application"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+  }
+  svg[role="application"]:active {
+    cursor: grabbing;
+  }
+  svg[role="application"]:focus {
+    outline: none;
+  }
+  svg[role="application"]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -3px;
+  }
+  .region {
+    fill: color-mix(in srgb, var(--fc) 34%, var(--bg));
+    stroke: var(--bg);
+    stroke-width: 1.5px;
+    vector-effect: non-scaling-stroke;
+    cursor: pointer;
+    transition: fill 0.4s;
+  }
+  .region:hover {
+    fill: color-mix(in srgb, var(--fc) 50%, var(--bg));
+  }
+  .outline,
+  .fresh {
+    fill: none;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .outline {
+    stroke: var(--text);
+    stroke-width: 2.5px;
+  }
+  .fresh {
+    stroke: var(--warn);
+    stroke-width: 2.5px;
+    animation: pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.35;
+    }
+  }
+  .link {
+    stroke: var(--fc);
+    stroke-width: 1.5px;
+    opacity: 0.75;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .link.front {
+    stroke: var(--warn);
+    stroke-width: 2.5px;
+    stroke-dasharray: 6 4;
+    opacity: 1;
+  }
+  .gl {
+    stroke: var(--text);
+    stroke-width: 1px;
+    opacity: 0.14;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .gt {
+    fill: var(--muted);
+    text-anchor: middle;
+    pointer-events: none;
+  }
+  .bases {
+    pointer-events: none;
+  }
+  .base {
+    fill: var(--muted);
+    stroke: var(--bg);
+    stroke-width: 1.5px;
+    vector-effect: non-scaling-stroke;
+  }
+  .name {
+    fill: var(--text);
+    stroke: var(--bg);
+    stroke-width: 3px;
+    paint-order: stroke;
+    vector-effect: non-scaling-stroke;
+    text-anchor: middle;
+    font-weight: 600;
+  }
+  .n-small,
+  .n-large {
+    font-weight: 500;
+  }
+  .zoom,
+  .layers,
+  .note {
+    position: absolute;
+  }
+  .zoom {
+    top: 10px;
+    right: 10px;
+    display: grid;
+    gap: 4px;
+  }
+  .zoom button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    font-size: 1.1rem;
+  }
+  .layers {
+    left: 10px;
+    bottom: 10px;
+  }
+  .layers .tg {
+    padding: 4px 10px;
+    font-size: 0.82rem;
+  }
+  .note {
+    top: 10px;
+    left: 10px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    max-width: calc(100% - 70px);
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+  }
+  aside {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s2);
+    min-height: 0;
+    padding: var(--s2);
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+  }
+  aside h2 {
+    margin: 0 0 6px;
+    font-size: 1rem;
+  }
+  aside h3 {
+    margin: 10px 0 4px;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  aside p {
+    margin: 0 0 6px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 36px 1fr 42px 24px;
+    gap: 8px;
+    align-items: center;
+    padding: 3px 0;
+  }
+  .meter {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--line);
+    overflow: hidden;
+  }
+  .meter i {
+    display: block;
+    height: 100%;
+  }
+  .row .num {
+    text-align: right;
+  }
+  .fac {
+    flex: none;
+    display: inline-block;
+    min-width: 34px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--fc);
+    background: color-mix(in srgb, var(--fc) 22%, transparent);
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-align: center;
+  }
+  .sh {
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+  }
+  .close {
+    padding: 3px 5px;
+    border: none;
+    background: none;
+    color: var(--muted);
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .item {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    width: 100%;
+    padding: 5px 6px;
+    border: none;
+    background: none;
+    text-align: left;
+  }
+  .item:hover {
+    background: var(--panel-2);
+  }
+  .cut {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .item .badge {
+    flex: none;
+    margin-left: auto;
+    color: var(--warn);
+  }
+  .cap {
+    display: grid;
+    min-width: 0;
+  }
+  .foot {
+    margin-top: auto;
+  }
+  .foot.warn {
+    color: var(--warn);
+  }
+  @media (max-width: 760px) {
+    .body.wide {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(220px, 1fr) minmax(120px, 38%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fresh {
+      animation: none;
+    }
+    .region {
+      transition: none;
+    }
+  }
+</style>

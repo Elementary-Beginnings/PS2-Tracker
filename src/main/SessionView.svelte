@@ -280,6 +280,7 @@
     background: var(--death);
   }
   .now {
+    margin-left: 0.5em;
     font-weight: 500;
   }
   .head {
@@ -466,6 +467,7 @@
     color: var(--vloss);
   }
   .hs {
+    margin-left: 0.4em;
     color: var(--hs);
     font-weight: 700;
   }

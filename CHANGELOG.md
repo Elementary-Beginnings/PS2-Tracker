@@ -5,6 +5,22 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Map:** who holds which base on every continent, with lattice, front lines, shares per faction and the latest captures. It opens in its own window for a second monitor (Map page or tray), remembers its place, follows the server and continent of your session, and can start with the app.
+
+### Changed
+
+- The interface is built with Svelte 5.63 and TypeScript 7.1.
+
+### Fixed
+
+- **Live and History:** the space before the headshot mark in the kill feed and before *My class* was missing.
+
+### Security
+
+- zbus 5.19.2 and zvariant 5.15.2: a crafted D-Bus message could cut the app off from D-Bus or use up its memory (RUSTSEC-2026-0724, -0740, -0741).
+
 ## [1.5.2] – 2026-12-26
 
 ### Fixed

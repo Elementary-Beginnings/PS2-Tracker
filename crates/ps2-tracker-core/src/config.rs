@@ -538,6 +538,9 @@ pub struct UiSettings {
     /// Kill symbol: the picture of the weapon used (from Census, cached,
     /// tinted green); off = the app's own weapon symbol only.
     pub weapon_images: bool,
+    /// Open the map window (second monitor) when the app starts.
+    #[serde(default)]
+    pub map_at_start: bool,
 }
 
 impl Default for UiSettings {
@@ -554,6 +557,7 @@ impl Default for UiSettings {
             webkit_compositing_workaround: true,
             debug_console: false,
             weapon_images: true,
+            map_at_start: false,
         }
     }
 }
