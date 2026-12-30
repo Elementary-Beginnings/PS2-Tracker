@@ -541,6 +541,10 @@ pub struct UiSettings {
     /// Open the map window (second monitor) when the app starts.
     #[serde(default)]
     pub map_at_start: bool,
+    /// Read the capture timers from the in-game map in the picture of the game
+    /// window (see `map_screen`). Off unless switched on.
+    #[serde(default)]
+    pub map_read_screen: bool,
 }
 
 impl Default for UiSettings {
@@ -558,6 +562,7 @@ impl Default for UiSettings {
             debug_console: false,
             weapon_images: true,
             map_at_start: false,
+            map_read_screen: false,
         }
     }
 }

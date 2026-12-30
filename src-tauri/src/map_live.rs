@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use ps2_tracker_core::ess::{self, EssConfig, EssUpdate};
 use ps2_tracker_core::events::GameEvent;
 use ps2_tracker_core::facility::{FacilityUpdate, Recent};
-use ps2_tracker_core::territory::WORLDS;
+use ps2_tracker_core::territory::{Owners, WORLDS};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, watch};
 
@@ -26,6 +26,8 @@ struct Live {
     recent: Recent,
     connected: bool,
     asked: i64,
+    /// Owners of the server a window shows, with the captures since.
+    owners: Option<(u32, Owners)>,
     /// The running connection and the service ID it uses.
     running: Option<(String, watch::Sender<bool>)>,
     /// Outfit id → tag, `None`: no such outfit.
@@ -44,10 +46,22 @@ fn with<T>(f: impl FnOnce(&mut Live) -> T) -> T {
 pub fn complete(mut t: Territory) -> Territory {
     with(|l| {
         l.recent.apply(t.world_id, t.fetched_at, &mut t.zones);
+        l.owners = Some((t.world_id, t.zones.clone()));
         t.events = l.recent.of(t.world_id, now());
         t.live = l.connected;
     });
+    (t.captures, t.reader) = crate::map_reader::now_showing(t.world_id);
     t
+}
+
+/// Server and owners of the map that is being looked at; `None` while no
+/// window shows one.
+pub fn shown() -> Option<(u32, Owners)> {
+    with(|l| {
+        (now() - l.asked <= IDLE_SECS)
+            .then(|| l.owners.clone())
+            .flatten()
+    })
 }
 
 /// A window shows the map: starts the connection unless it runs already with
@@ -140,7 +154,17 @@ async fn run(app: AppHandle, sid: String, stop: watch::Receiver<bool>) {
                 Some(EssUpdate::Disconnected { .. }) => with(|l| l.connected = false),
                 Some(EssUpdate::Event(GameEvent::FacilityControl(e))) => {
                     let Some(u) = FacilityUpdate::new(&e) else { continue };
-                    if with(|l| l.recent.push(u.clone())) {
+                    let new = with(|l| {
+                        if let Some((world, owners)) = &mut l.owners
+                            && *world == u.world_id
+                            && let Some(of) = owners.get_mut(&u.zone)
+                        {
+                            of.insert(u.region, u.to);
+                        }
+                        l.recent.push(u.clone())
+                    });
+                    crate::map_reader::decided(&app, u.world_id, u.zone, u.region);
+                    if new {
                         emit(&app, &u);
                         if u.captured() && e.outfit_id != 0 {
                             tauri::async_runtime::spawn(add_outfit(app.clone(), u, e.outfit_id));

@@ -1,9 +1,9 @@
 # PKGBUILD for CachyOS/Arch – builds from the repository this file is in.
 #   cd packaging/arch && makepkg -si
 pkgname=ps2-tracker
-pkgver=1.7.0
+pkgver=1.8.0
 pkgrel=1
-pkgdesc="Session stats, overlay, crosshair and voice packs for PlanetSide 2 (Census API only, never touches the game)"
+pkgdesc="Session stats, overlay, crosshair and voice packs for PlanetSide 2 (Census API, never touches the game)"
 arch=('x86_64')
 url="https://github.com/Elementary-Beginnings/ps2-tracker"
 license=('MIT OR Apache-2.0')

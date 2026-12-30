@@ -2,7 +2,8 @@
 //!
 //! All data comes exclusively from the public Daybreak Census API (REST) and the
 //! Event Streaming Service (WebSocket). There is no access whatsoever to the game
-//! process, its memory or its graphics output.
+//! process or its memory. The only other source, off by default: [`map_screen`]
+//! reads capture timers from a picture of the in-game map.
 //!
 //! Feature `app` (default): everything the desktop app needs (Census and ESS
 //! clients, SQLite store, configuration, voice packs, overlay, online sync).
@@ -30,6 +31,8 @@ pub mod events;
 pub mod facility;
 #[cfg(feature = "app")]
 pub mod hitfx;
+#[cfg(feature = "app")]
+pub mod map_screen;
 #[cfg(feature = "app")]
 pub mod nrbf;
 #[cfg(feature = "app")]

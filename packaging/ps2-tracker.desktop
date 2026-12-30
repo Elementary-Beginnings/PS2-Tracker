@@ -2,7 +2,7 @@
 Type=Application
 Name=PS2 Session Tracker
 GenericName=Session stats and overlay for PlanetSide 2
-Comment=Session stats, overlay, crosshair and voice packs (Census API only, never touches the game)
+Comment=Session stats, overlay, crosshair and voice packs (Census API, never touches the game)
 Exec=ps2-tracker
 Icon=ps2-tracker
 Terminal=false

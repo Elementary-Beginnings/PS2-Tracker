@@ -76,6 +76,10 @@ name = "ess_probe"
 required-features = ["app"]
 
 [[example]]
+name = "map_probe"
+required-features = ["app"]
+
+[[example]]
 name = "pak_probe"
 required-features = ["app"]
 

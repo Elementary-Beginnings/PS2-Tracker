@@ -30,6 +30,7 @@
     <h1>{t.map.title}</h1>
     <div class="acts">
       <label class="check small"><input type="checkbox" checked={config.ui.map_at_start ?? false} onchange={(e) => { config.ui.map_at_start = e.currentTarget.checked; save(); }} />{t.map.atStart}</label>
+      <label class="check small" title={t.map.readScreenHint}><input type="checkbox" checked={config.ui.map_read_screen ?? false} onchange={(e) => { config.ui.map_read_screen = e.currentTarget.checked; save(); }} />{t.map.readScreen}</label>
       <button class="primary" title={t.map.ownWindowHint} onclick={open}><span class="btn-in"><Icon name="monitor" size={15} />{t.map.ownWindow}</span></button>
     </div>
   </header>

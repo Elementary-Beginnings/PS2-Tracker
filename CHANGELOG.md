@@ -5,6 +5,16 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.8.0] – 2026-12-30
+
+### Added
+
+- **Map:** captures under way with the time left. With *Read timers from the in-game map* (Map page, off by default) the app reads them from the picture of the game window while you have the in-game map open, and goes on counting when it is closed. Any screen format and zoom. Pictures are neither stored nor sent.
+
+### Fixed
+
+- **Map:** a capture that was reported while the answer of Census was under way was undone until the next answer.
+
 ## [1.7.0] – 2026-12-30
 
 ### Added

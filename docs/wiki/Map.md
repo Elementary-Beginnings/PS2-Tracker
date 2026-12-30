@@ -28,6 +28,8 @@ default setting (XWayland) the app can place it.
 - **Lattice**: links between two factions are dashed; that is the front line.
 - **Click a base** for its type, grid square, owner, connected bases and the
   factions that can attack it (they hold a linked base).
+- **Captures under way** shows running timers with the time left, in the colour
+  of the faction the time runs for; see [below](#timers-from-the-in-game-map).
 - **Contested** stripes bases that are probably fought over, in the colour of
   the likely attacker, and lists them; see [below](#probably-contested).
 - **Latest captures** lists bases that were captured or defended in the last
@@ -45,6 +47,37 @@ request every 30 seconds. Both run only while a map is visible. *Live* at the
 bottom of the details means that the event stream is connected; without it a
 capture shows up with the next request.
 
+### Timers from the in-game map
+
+Census does not say where a capture is under way, but the game shows it on its
+own map. With **Read timers from the in-game map** (Map page, off by default) the
+app looks at the picture of the game window while you have the in-game map open,
+for example when you respawn, and takes over the bases with a timer. There is
+nothing to press. With the in-game map closed the timers go on counting; a
+capture or defence reported by Census ends them at once.
+
+- The app finds the map at any screen format, position and zoom. Bases outside
+  the visible part or behind other symbols keep their last timer.
+- A fight that starts later appears the next time you open the in-game map.
+- A timer can stop or start again while the in-game map is closed; *seen* says
+  how old the reading is. 20 seconds after its end without a decision a timer is
+  dropped.
+- The map of the app must show the server you play on.
+- Linux: the game must run under X11 or XWayland (the default with Proton).
+  Windows: windowed or borderless, with the game in the foreground.
+
+Checked with five pictures of one player (four parts of a screen, one full screen
+of 5120 × 1440): 36 of 37 timers found, none invented. 31 of them had a readable
+time; one was 20 seconds off because a line of the map crosses the digit. The
+digits were learned from the same pictures, so other screens can do worse; at 1080p the
+last digit is sometimes misread. Several pictures in a row even that out.
+
+What the app reads and what happens to the pictures:
+[Permissions and Privacy](Permissions-and-Privacy). BattlEye says that it
+[bans only for cheats](https://www.battleye.com/support/faq/) and may kick for
+some other programs; whether Daybreak objects to reading the screen is not known
+to us. Hence the switch.
+
 ### Probably contested
 
 Neither source says where a capture is under way or how much time is left, only
@@ -60,6 +93,11 @@ Measured on 8,111 decisions of two servers (29 and 30 December 2026):
 |---|---|---|
 | probably contested | 56 % | 26 % |
 | other bases at the front | 7 % | 3 % |
+
+This holds over all hours and continents. On a crowded continent with fights
+along the whole front the estimate says little: in 40 minutes on Wainwright
+marked bases were decided within five minutes as often as any other at the front
+(43 %).
 
 When such a base was captured, the attacker shown was right in 85 % of the
 cases. A fight that has just begun at a quiet base is missing until something is

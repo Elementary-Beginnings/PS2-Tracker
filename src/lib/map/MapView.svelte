@@ -9,8 +9,8 @@
   import raw from "./regions.json";
   import { demoTerritory } from "./demo";
   import {
-    CONTINENTS, HALF, MAP_WORLDS, SQUARE, addChanges, attackers, bounds, changes, contested, continentOf, drawn, gridOf, held, isFront, kind, neighbours, share, WARPGATE, typeName, withUpdate,
-    type Change, type FacilityUpdate, type MapData, type Region, type Territory,
+    CONTINENTS, HALF, MAP_WORLDS, SQUARE, addChanges, attackers, bounds, changes, contested, continentOf, countdown, drawn, gridOf, held, isFront, kind, neighbours, running, share, WARPGATE, typeName, withUpdate,
+    type Capture, type Change, type FacilityUpdate, type MapData, type ReaderState, type Region, type Territory, type TimerUpdate,
   } from "./map";
 
   /** The map with its bar and side panel; `actions`: buttons at the end of the bar. */
@@ -45,18 +45,30 @@
   let error = $state<string | null>(null);
   let now = $state(Date.now() / 1000);
   let log = $state.raw<Change[]>([]);
+  /** Read from the in-game map, see `map_reader.rs`. */
+  let captures = $state.raw<Capture[]>([]);
+  let reader = $state<ReaderState>("off");
+  /** Runs every second, only while a timer is shown. */
+  let second = $state(Date.now() / 1000);
   let demoStep = 0;
   /** The newest request wins (server changed while one was under way). */
   let request = 0;
+  /** News while a request is under way: its answer can be older. */
+  let news: { updates: FacilityUpdate[]; timers: TimerUpdate | null } = { updates: [], timers: null };
 
   async function refresh() {
     const mine = ++request;
     const world = prefs.world;
+    news = { updates: [], timers: null };
     try {
-      const next = inTauri() ? await api.territory(world) : demoTerritory(data, world, demoStep++);
+      const answer = inTauri() ? await api.territory(world) : demoTerritory(data, world, demoStep++);
       if (mine !== request) return;
+      const next = news.updates.reduce(withUpdate, answer);
       log = addChanges(log, [...changes(live, next, data), ...next.events], Date.now() / 1000);
       live = next;
+      // the demo starts its timers only once
+      if (inTauri() || !captures.length) captures = news.timers?.captures ?? next.captures;
+      reader = news.timers?.reader ?? next.reader;
       error = null;
     } catch (e) {
       if (mine === request) error = errorText(e);
@@ -64,6 +76,7 @@
   }
 
   function update(u: FacilityUpdate) {
+    news.updates.push(u);
     // before the first answer: that one brings the event along
     if (!live || u.world_id !== prefs.world) return;
     now = Date.now() / 1000;
@@ -71,11 +84,22 @@
     log = addChanges(log, [u], now);
   }
 
+  function timers(u: TimerUpdate) {
+    reader = u.reader;
+    if (u.world_id !== prefs.world && u.captures.length) return;
+    news.timers = u;
+    captures = u.captures;
+    // without a session: the continent that is open in the game
+    const zone = u.captures[0]?.zone;
+    if (prefs.follow && here == null && zone && !u.captures.some((c) => c.zone === prefs.zone)) prefs.zone = zone;
+  }
+
   $effect(() => {
     void prefs.world;
     untrack(() => {
       live = null;
       log = [];
+      captures = [];
       error = null;
       refresh();
     });
@@ -88,7 +112,7 @@
     const shown = () => !document.hidden && refresh();
     document.addEventListener("visibilitychange", shown);
     // another service ID or a new connection: try again at once
-    const un = inTauri() ? [on("config-changed", () => refresh()), on("facility-control", update), on("facility-history", () => refresh())] : [];
+    const un = inTauri() ? [on("config-changed", () => refresh()), on("facility-control", update), on("map-timers", timers), on("facility-history", () => refresh())] : [];
     return () => {
       clearInterval(poll);
       clearInterval(clock);
@@ -124,8 +148,17 @@
   /** Region → held (true) or captured; the newest entry counts. */
   const fresh = $derived(new Map(log.filter((c) => c.zone === prefs.zone && c.at > now - FRESH_SECS).toReversed().map((c) => [c.region, held(c)])));
   /** Probably fought over right now (see `contested`). */
-  const hot = $derived(prefs.contested ? contested(cont, prefs.zone, owners, log, now) : []);
+  const hot = $derived(prefs.contested ? contested(cont, prefs.zone, owners, log, now).filter((h) => !activeBy.has(h.region.id)) : []);
   const hotBy = $derived(new Map(hot.map((h) => [h.region.id, h])));
+  /** Captures under way; they are certain, the estimate steps back. */
+  const active = $derived(running(captures, prefs.zone));
+  const activeBy = $derived(new Map(active.map((c) => [c.region, c])));
+  $effect(() => {
+    if (!active.length) return;
+    second = Date.now() / 1000;
+    const tick = setInterval(() => (second = Date.now() / 1000), 1000);
+    return () => clearInterval(tick);
+  });
   let selectedId = $state<number | null>(null);
   const selIndex = $derived(cont.regions.findIndex((r) => r.id === selectedId));
   const selected = $derived(selIndex < 0 ? null : cont.regions[selIndex]!);
@@ -256,7 +289,7 @@
   const named = (r: Region) => {
     if (!r.p) return false;
     const kd = kind(r.t);
-    return prefs.names || r.id === selectedId || fresh.has(r.id) || hotBy.has(r.id) || kd === "major" || kd === "gate" || (kd === "large" ? k < 7.5 : k < 4.5);
+    return prefs.names || r.id === selectedId || fresh.has(r.id) || hotBy.has(r.id) || activeBy.has(r.id) || kd === "major" || kd === "gate" || (kd === "large" ? k < 7.5 : k < 4.5);
   };
   const pct = (n: number, total: number) => (total ? Math.round((n * 100) / total) : 0);
   const regionName = (zone: number, id: number) => data[zone]?.regions.find((r) => r.id === id)?.n ?? "?";
@@ -322,6 +355,10 @@
           {#if h}<path {d} class="hot" fill="url(#hot-{h.attackers[0]})" />{/if}
         {/each}
         {#each shapes as { r, d } (r.id)}
+          {const c = $derived(activeBy.get(r.id))}
+          {#if c}<path {d} class="active" style:--lc={c.leader ? `var(--f${c.leader})` : "var(--warn)"} />{/if}
+        {/each}
+        {#each shapes as { r, d } (r.id)}
           {#if fresh.has(r.id)}<path {d} class={["fresh", { held: fresh.get(r.id) }]} />{/if}
         {/each}
         {#if selected}<path d={path(selected)} class="outline" />{/if}
@@ -357,6 +394,12 @@
               {:else}
                 <circle class="base" style:fill={f ? `var(--f${f})` : null} cx={r.p[0]} cy={-r.p[1]} r={s} />
               {/if}
+            {/if}
+          {/each}
+          {#each cont.regions as r (r.id)}
+            {const c = $derived(activeBy.get(r.id))}
+            {#if c && r.p}
+              <text class="timer" style:--lc={c.leader ? `var(--f${c.leader})` : "var(--warn)"} x={r.p[0]} y={-r.p[1] + 20 * k} font-size={14 * k}>{c.ends == null ? "…" : countdown(c.ends, second)}</text>
             {/if}
           {/each}
           {#each cont.regions as r (r.id)}
@@ -414,7 +457,7 @@
             {#if f}<p><span class="fac" style:--fc="var(--f{f})">{faction(f).short}</span> {t.map.heldBy(faction(f).name)}</p>{/if}
             {#if owners && selected.t && selected.t !== WARPGATE}
               {const by = $derived(attackers(cont, selIndex, owners))}
-              <p class="small muted">{by.length ? t.map.openTo(by.map((x) => faction(x).short).join(", ")) : t.map.notOpen}{#if hotBy.has(selected.id)}{" "}<span class="hotnow">{t.map.contestedNow}</span>{/if}</p>
+              <p class="small muted">{by.length ? t.map.openTo(by.map((x) => faction(x).short).join(", ")) : t.map.notOpen}{#if activeBy.get(selected.id)?.ends != null}{" "}<span class="hotnow">{t.map.timerNow(countdown(activeBy.get(selected.id)!.ends!, second))}</span>{:else if hotBy.has(selected.id)}{" "}<span class="hotnow">{t.map.contestedNow}</span>{/if}</p>
             {/if}
             {#if linked.length}
               <h3>{t.map.linked}</h3>
@@ -427,6 +470,22 @@
                 {/each}
               </ul>
             {/if}
+          </section>
+        {/if}
+
+        {#if active.length}
+          <section>
+            <h2 title={t.map.timersHint}>{t.map.timers}</h2>
+            <ul>
+              {#each active as c (c.region)}
+                {const f = $derived(owners?.[c.region])}
+                <li><button class="item" onclick={() => (selectedId = c.region)}>
+                  <span class="fac" style:--fc={c.leader ? `var(--f${c.leader})` : "var(--warn)"}>{c.leader ? faction(c.leader).short : "?"}</span>
+                  <span class="cap"><span>{regionName(c.zone, c.region)}</span><span class="small muted">{f ? `${t.map.heldBy(faction(f).short)} · ` : ""}{c.ends == null ? `${t.map.timerUnread} · ` : ""}{t.map.seen(ago(c.seen, second))}</span></span>
+                  {#if c.ends != null}<span class="left">{countdown(c.ends, second)}</span>{/if}
+                </button></li>
+              {/each}
+            </ul>
           </section>
         {/if}
 
@@ -460,7 +519,8 @@
             <p class="small muted">{t.map.noCaptures}</p>
           {/if}
         </section>
-        {#if live}<p class={["small foot", stale ? "warn" : "muted"]}>{live.live ? t.map.live : t.map.updated(ago(live.fetched_at, now))}</p>{/if}
+        {#if reader !== "off"}<p class="small muted foot">{t.map.reader[reader]}</p>{/if}
+        {#if live}<p class={["small", stale ? "warn" : "muted", { foot: reader === "off" }]}>{live.live ? t.map.live : t.map.updated(ago(live.fetched_at, now))}</p>{/if}
       </aside>
     {/if}
   </div>
@@ -650,6 +710,29 @@
   .hot {
     opacity: 0.75;
     pointer-events: none;
+  }
+  /* a capture under way: filled and framed in the colour it runs for */
+  .active {
+    fill: color-mix(in srgb, var(--lc) 38%, transparent);
+    stroke: var(--lc);
+    stroke-width: 3px;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .timer {
+    fill: #fff;
+    stroke: color-mix(in srgb, var(--lc) 60%, #000);
+    stroke-width: 5px;
+    paint-order: stroke;
+    vector-effect: non-scaling-stroke;
+    text-anchor: middle;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .left {
+    margin-left: auto;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
   }
   .hotnow {
     color: var(--warn);

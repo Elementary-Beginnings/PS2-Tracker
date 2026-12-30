@@ -323,7 +323,16 @@ request the focus (`_NET_ACTIVE_WINDOW` message with source 2, fallback
 released right away – only to detect whether another client (the game in mouse
 look) holds the pointer (“AlreadyGrabbed”). Other windows are never changed.
 
-The app records **neither keyboard nor screen**. Honest note: under X11, any X
+The app never records the keyboard. It reads the **picture of the game window**
+only with *Read timers from the in-game map* (Map page, off by default;
+`map_reader.rs`, `screen.rs`), and only while a map of the app is visible: every
+two seconds about a hundred rows of pixels, to see whether the in-game map is
+open, and only then the whole picture. Linux: `GetImage` on the X server;
+Windows: a copy of the screen (`BitBlt`) where the game window lies, only while
+the game is in the foreground, so whatever lies on top of it is in the copy too.
+The pictures stay in memory until they are read, are never stored and never sent;
+what remains is a list of bases, factions and times. The game process is not
+touched. Honest note: under X11, any X
 client can in principle read the properties of other windows; that is a property
 of X11, not of this app. It uses only the ones above.
 
@@ -470,7 +479,9 @@ rules, no hooks; no root is needed at runtime. The AppImage installs nothing.
 - no telemetry, no advertising, no accounts of its own; update check and online
   sync (Discord sign-in) only after opt-in
 - no access to the game process, its memory or its files
-- no recording of keyboard, mouse, screen or microphone
+- no recording of keyboard, mouse, screen or microphone; with *Read timers from
+  the in-game map* (off by default) the picture of the game window is read, not
+  kept
 - no reading of files outside the own folders and the imports chosen by the user
 - no services, no autostart (unless you create the entry yourself), no root
 - no connections except to the two hosts named (and, when switched on, the update

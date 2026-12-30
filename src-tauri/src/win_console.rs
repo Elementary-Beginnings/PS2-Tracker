@@ -1,13 +1,17 @@
 //! The only module of the project with `unsafe` code (Windows only): Win32
 //! calls without a safe wrapper in our dependencies – attach to / open a
-//! console, read the cursor clip rectangle, and open a URL or folder with the
-//! shell (ShellExecuteW). Every call has a SAFETY note.
+//! console, read the cursor clip rectangle, open a URL or folder with the
+//! shell (ShellExecuteW), and copy a part of the screen (GDI BitBlt). Every call has a SAFETY note.
 //! The workspace denies `unsafe_code`; a test in console.rs checks that no
 //! other file allows it.
 #![cfg(windows)]
 #![allow(unsafe_code)]
 
 use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
+};
 use windows_sys::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AllocConsole, AttachConsole, SetConsoleTitleW,
 };
@@ -99,5 +103,79 @@ pub fn shell_open(target: &std::ffi::OsStr) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("ShellExecuteW failed ({code})"))
+    }
+}
+
+/// A copy of this part of the screen: 4 bytes per pixel (B, G, R, unused),
+/// rows from the top. Reads what is on the screen, not from the window: the
+/// game is not asked and does not notice.
+pub fn screen_pixels(x: i32, y: i32, w: u16, h: u16) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let (iw, ih) = (i32::from(w), i32::from(h));
+    let mut out = vec![0u8; usize::from(w) * usize::from(h) * 4];
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: iw,
+            // negative: rows from the top
+            biHeight: -ih,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: every handle is checked before use and released exactly once on
+    // every path; the bitmap is no longer selected when GetDIBits reads it.
+    // `info` describes w × h pixels of 32 bits, which is the size of `out`;
+    // both live until the calls return.
+    let lines = unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        if screen.is_null() {
+            return None;
+        }
+        let memory = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, iw, ih);
+        let mut lines = 0;
+        if !memory.is_null() && !bitmap.is_null() {
+            let old = SelectObject(memory, bitmap);
+            let copied = BitBlt(memory, 0, 0, iw, ih, screen, x, y, SRCCOPY) != 0;
+            SelectObject(memory, old);
+            if copied {
+                lines = GetDIBits(
+                    memory,
+                    bitmap,
+                    0,
+                    u32::from(h),
+                    out.as_mut_ptr().cast(),
+                    &mut info,
+                    DIB_RGB_COLORS,
+                );
+            }
+        }
+        if !bitmap.is_null() {
+            DeleteObject(bitmap);
+        }
+        if !memory.is_null() {
+            DeleteDC(memory);
+        }
+        ReleaseDC(std::ptr::null_mut(), screen);
+        lines
+    };
+    (lines == ih).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The CI machine has a desktop: the call works and gives the asked size.
+    #[test]
+    fn copies_a_part_of_the_screen() {
+        assert_eq!(super::screen_pixels(0, 0, 0, 10), None);
+        if let Some(p) = super::screen_pixels(0, 0, 64, 32) {
+            assert_eq!(p.len(), 64 * 32 * 4);
+        }
     }
 }

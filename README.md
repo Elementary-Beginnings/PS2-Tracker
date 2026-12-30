@@ -29,7 +29,7 @@ overlay and crosshair are separate windows.
 - **Crosshair** window with built-in and own PNGs and hit feedback – [Crosshair](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Crosshair)
 - **Voice packs**: open format and Recursion `.rtst_vpk` – [Voice Packs](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Voice-Packs)
 - **Squad and outfit** tracking with “Squad top 3” in the overlay – [Squad and Outfit Tracking](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Squad-and-Outfit-Tracking)
-- **Map** of all continents with owners, lattice and captures, in its own window for a second monitor – [Map](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Map)
+- **Map** of all continents with owners, lattice, captures and (optional) the timers of your in-game map, in its own window for a second monitor – [Map](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Map)
 - **Discord Rich Presence** (optional) – [Discord Rich Presence](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Discord-Rich-Presence)
 - **Online sync** for ELME members (opt-in, off by default): finished sessions to stats.elme.games, sign-in with Discord, token in the system keyring – [Online Sync](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Online-Sync)
 - **Signed in-app updates** (opt-in) – [Auto-Update](https://github.com/Elementary-Beginnings/ps2-tracker/wiki/Auto-Update)
