@@ -557,6 +557,23 @@ impl CensusClient {
             .collect())
     }
 
+    /// Tag of an outfit, its name when it has none.
+    pub async fn outfit_tag(&self, outfit_id: u64) -> Result<Option<String>, CensusError> {
+        let rows = self
+            .get(
+                "outfit",
+                &[
+                    ("outfit_id", outfit_id.to_string()),
+                    ("c:show", "name,alias".into()),
+                ],
+            )
+            .await?;
+        Ok(["alias", "name"].iter().find_map(|k| {
+            let v = rows.first()?.get(*k)?.as_str()?.trim();
+            (!v.is_empty()).then(|| v.to_owned())
+        }))
+    }
+
     /// Members of an outfit, found by tag (alias) or name. Read-only public
     /// data: `outfit` and `outfit_member` with the character's name, faction
     /// and online status joined in. At most `limit` members (largest outfits

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import raw from "./regions.json";
-import { CONTINENTS, HALF, bounds, changes, continentOf, drawn, gridOf, isFront, kind, neighbours, share, WARPGATE, type MapData, type Territory } from "./map";
+import { CONTINENTS, HALF, KEEP_SECS, addChanges, bounds, changes, continentOf, drawn, gridOf, isFront, kind, neighbours, share, withUpdate, WARPGATE, type Change, type MapData, type Territory } from "./map";
 
 const data = raw as unknown as MapData;
 const indar = data[2]!;
 const all = (zone: number, f: number) => Object.fromEntries(data[zone]!.regions.map((r) => [r.id, f]));
-const terr = (zones: Territory["zones"], world_id = 10, fetched_at = 100): Territory => ({ world_id, fetched_at, zones });
+const terr = (zones: Territory["zones"], world_id = 10, fetched_at = 100): Territory => ({ world_id, fetched_at, zones, events: [], live: false });
 
 describe("map data", () => {
   it("has every continent with three warpgates and valid links", () => {
@@ -79,5 +79,40 @@ describe("map model", () => {
     expect(changes(null, after, data)).toEqual([]);
     expect(changes(terr({ 2: all(2, 1) }, 1), after, data)).toEqual([]);
     expect(changes(terr({}), after, data)).toEqual([]);
+  });
+
+  const cap = (region: number, at: number, extra: Partial<Change> = {}): Change => ({ zone: 2, region, from: 1, to: 2, at, ...extra });
+
+  it("lists news once, whoever brings it first", () => {
+    // Census answered first, then the stream, then the outfit was looked up
+    let log = addChanges([], [cap(7, 1010)], 1010);
+    log = addChanges(log, [cap(7, 1000, { outfit: null })], 1011);
+    log = addChanges(log, [cap(7, 1000, { outfit: "ELME" })], 1012);
+    expect(log).toEqual([cap(7, 1010, { outfit: "ELME" })]);
+    // the full list of the app again: nothing doubled
+    expect(addChanges(log, [cap(7, 1000, { outfit: "ELME" })], 1040)).toHaveLength(1);
+    // taken back and captured again: three entries, newest first
+    log = addChanges(log, [cap(7, 1100, { from: 2, to: 1 }), cap(7, 1700)], 1700);
+    expect(log.map((c) => c.at)).toEqual([1700, 1100, 1010]);
+  });
+
+  it("keeps defended apart from captured and only the last of a series", () => {
+    const d = (at: number) => cap(7, at, { from: 2 });
+    const log = addChanges([], [cap(7, 1000), d(1050), d(1080), d(1100)], 1100);
+    expect(log.map((c) => [c.at, c.from])).toEqual([[1100, 2], [1000, 1]]);
+  });
+
+  it("forgets after an hour and ignores a continent that opens or is locked", () => {
+    expect(addChanges([cap(7, 1000)], [], 1000 + KEEP_SECS)).toEqual([]);
+    const all = Array.from({ length: 12 }, (_, i) => cap(100 + i, 2000 + (i % 3)));
+    expect(addChanges([cap(7, 1990 - 60)], all, 2005).map((c) => c.region)).toEqual([7]);
+  });
+
+  it("puts a capture on the map of its server only", () => {
+    const before = terr({ 2: all(2, 1) });
+    const u = { ...cap(indar.regions[0]!.id, 5), world_id: 10 };
+    expect(withUpdate(before, u).zones[2]![u.region]).toBe(2);
+    expect(before.zones[2]![u.region]).toBe(1);
+    expect(withUpdate(before, { ...u, world_id: 1 })).toBe(before);
   });
 });

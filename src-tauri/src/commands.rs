@@ -1679,40 +1679,54 @@ pub struct Territory {
     /// When Census answered (unix seconds).
     pub fetched_at: i64,
     pub zones: ps2_tracker_core::territory::Owners,
+    /// Bases captured or defended in the last hour, oldest first.
+    pub events: Vec<ps2_tracker_core::facility::FacilityUpdate>,
+    /// Captures arrive at once (event `facility-control`).
+    pub live: bool,
 }
 
 /// Who holds which region. The main window and the map window share one
 /// answer per server for [`TERRITORY_TTL`]; the windows ask only while they
-/// show the map.
+/// show the map, which also keeps the stream of captures running.
 #[tauri::command]
-pub async fn territory(st: S<'_>, world_id: u32) -> R<Territory> {
+pub async fn territory(app: AppHandle, st: S<'_>, world_id: u32) -> R<Territory> {
+    use ps2_tracker_core::territory::{Owners, WORLDS};
     use tokio::sync::Mutex;
     const TERRITORY_TTL: i64 = 25;
-    static CACHE: Mutex<Vec<Territory>> = Mutex::const_new(Vec::new());
-    if !ps2_tracker_core::territory::WORLDS.contains(&world_id) {
+    static CACHE: Mutex<Vec<(u32, i64, Owners)>> = Mutex::const_new(Vec::new());
+    if !WORLDS.contains(&world_id) {
         return Err(format!("unknown server: {world_id}"));
     }
+    crate::map_live::keep_running(&app);
     // held during the request: a second window waits for the same answer
     let mut cache = CACHE.lock().await;
-    if let Some(t) = cache.iter().find(|t| t.world_id == world_id)
-        && (0..TERRITORY_TTL).contains(&(now() - t.fetched_at))
-    {
-        return Ok(t.clone());
-    }
-    let zones = st
-        .census()
-        .interactive()
-        .territory(world_id)
-        .await
-        .map_err(e)?;
-    let t = Territory {
-        world_id,
-        fetched_at: now(),
-        zones,
+    let known = cache
+        .iter()
+        .find(|(w, at, _)| *w == world_id && (0..TERRITORY_TTL).contains(&(now() - at)))
+        .cloned();
+    let (_, fetched_at, zones) = match known {
+        Some(x) => x,
+        None => {
+            let zones = st
+                .census()
+                .interactive()
+                .territory(world_id)
+                .await
+                .map_err(e)?;
+            let x = (world_id, now(), zones);
+            cache.retain(|(w, ..)| *w != world_id);
+            cache.push(x.clone());
+            x
+        }
     };
-    cache.retain(|x| x.world_id != world_id);
-    cache.push(t.clone());
-    Ok(t)
+    drop(cache);
+    Ok(crate::map_live::complete(Territory {
+        world_id,
+        fetched_at,
+        zones,
+        events: Vec::new(),
+        live: false,
+    }))
 }
 
 /// Terrain picture of a continent as data URL (see `terrain`). One at a time:

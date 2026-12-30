@@ -14,6 +14,7 @@ mod discord;
 mod engine;
 mod focus;
 mod hotkeys;
+mod map_live;
 mod map_window;
 mod obs;
 mod open_source;

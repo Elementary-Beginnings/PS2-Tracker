@@ -57,9 +57,38 @@ def death(attacker: int, victim: int, world: int, zone: int, n: int) -> str:
 async def run(args: argparse.Namespace) -> None:
     tracked = [args.own, *args.squad]
 
+    async def facilities(ws):
+        """The map's own connection: captures (NC takes from TR) and a defence."""
+        await ws.send(json.dumps({"connected": "true", "service": "push", "type": "connectionStateChanged"}))
+        for n, facility in enumerate(args.facilities):
+            await asyncio.sleep(args.interval)
+            old, new = (2, 2) if n % 3 == 2 else (3, 2)
+            await ws.send(
+                message(
+                    {
+                        "event_name": "FacilityControl",
+                        "timestamp": int(time.time()),
+                        "world_id": args.world,
+                        "zone_id": args.zone,
+                        "facility_id": facility,
+                        "old_faction_id": old,
+                        "new_faction_id": new,
+                        "duration_held": 600,
+                        "outfit_id": 0,
+                    }
+                )
+            )
+            print(f"facility {facility}: {old} -> {new}", flush=True)
+        while True:
+            await asyncio.sleep(20)
+            await ws.send(json.dumps({"online": {}, "service": "event", "type": "heartbeat"}))
+
     async def handler(ws):
         sub = await ws.recv()
         print("subscription:", sub[:200], flush=True)
+        if "FacilityControl" in sub:
+            await facilities(ws)
+            return
 
         async def later():
             # live changes (subscribe/clearSubscribe) on the open connection
@@ -107,6 +136,7 @@ def main() -> None:
     p.add_argument("--interval", type=float, default=1.0)
     p.add_argument("--world", type=int, default=10)
     p.add_argument("--zone", type=int, default=2)
+    p.add_argument("--facilities", type=int, nargs="*", default=[201, 203, 204], help="bases for the map (Indar)")
     p.add_argument("--port", type=int, default=8765)
     asyncio.run(run(p.parse_args()))
 

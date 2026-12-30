@@ -5,6 +5,14 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Map:** captures appear at once instead of up to 30 seconds later, with the tag of the outfit. Bases that were just defended are listed and marked too, and the list already covers the time since the map was first opened.
+
+### Fixed
+
+- **Map:** when a continent opened or was locked, every base of it was listed as captured.
+
 ## [1.6.0] – 2026-12-30
 
 ### Added

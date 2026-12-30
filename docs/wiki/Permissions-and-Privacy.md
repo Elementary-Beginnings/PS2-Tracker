@@ -21,7 +21,7 @@ X11/XWayland it reads window titles and classes to recognise the game window.
 | Host | Protocol | Purpose | Code |
 |---|---|---|---|
 | `census.daybreakgames.com` | HTTPS (REST) | character search, names of weapons/vehicles, lifetime values, shots fired and hits per weapon; the six official class icons (`/files/ps2/images/static/<id>.png`, once, then cached) | `crates/ps2-tracker-core/src/census.rs` (`CENSUS_BASE`, `static_image`), `class_icons.rs` |
-| `push.planetside2.com` | WSS (WebSocket) | events (kills, deaths, login …) of the own characters and the squad members | `crates/ps2-tracker-core/src/ess.rs` (`ESS_URL`) |
+| `push.planetside2.com` | WSS (WebSocket) | events (kills, deaths, login …) of the own characters and the squad members; while a map is visible, on a second connection, captured and defended bases of all servers | `crates/ps2-tracker-core/src/ess.rs` (`ESS_URL`) |
 | `playerguide.elme.games` | HTTPS | terrain pictures behind the map, one per continent when it is first shown, then cached; not with *Terrain* switched off on the map | `crates/ps2-tracker-core/src/terrain.rs` (`BASE`) |
 | `github.com` (release downloads, redirected to GitHub's download host) | HTTPS | **only after opt-in** (“Check for updates on start”) or “Check now”: `latest.json` of the updater, after confirmation the signed file | `src-tauri/tauri.conf.json` (`plugins.updater.endpoints`), `src-tauri/src/update.rs` |
 | `stats.elme.games` | HTTPS | **only after opt-in** (*Settings → Online sync*) and sign-in: sign-in, token refresh, upload of finished sessions of the own characters (see [Online sync](#online-sync-optional)) | `crates/ps2-tracker-core/src/online_sync/` (`DEFAULT_API_BASE`, `api.rs`) |
@@ -94,7 +94,11 @@ in the same request; the details are kept in memory for the run only (at most
 
 **Map** (`src-tauri/src/commands.rs`, `territory`): while a map is visible the app
 asks Census every 30 seconds who holds the bases of the chosen server (`map` with
-the server and continent IDs). No character is part of the request.
+the server and continent IDs). No character is part of the request. A second
+connection to the event stream (`src-tauri/src/map_live.rs`) receives the
+captured and defended bases of all servers (`FacilityControl`, no characters);
+it ends two minutes after the last map was closed. The tag of the outfit that
+captured a base comes from Census (`outfit`), once per outfit.
 
 **Name lookup through Census** (`src-tauri/src/engine.rs`, `resolve`,
 `resolve_feed_names`): for kills, deaths and vehicles the app requests the names
