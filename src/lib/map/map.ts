@@ -200,3 +200,52 @@ export function withUpdate(t: Territory, u: FacilityUpdate): Territory {
   if (t.world_id !== u.world_id || t.zones[u.zone]?.[u.region] === u.to) return t;
   return { ...t, zones: { ...t.zones, [u.zone]: { ...t.zones[u.zone], [u.region]: u.to } } };
 }
+
+/** A base that is probably fought over. */
+export interface Contested {
+  region: Region;
+  owner: number;
+  /** Factions that hold a linked base, the likely attacker first. */
+  attackers: number[];
+  at: number;
+  /** The enemy just took this linked base; without it, the base was just defended. */
+  via: Region | null;
+}
+/**
+ * Nobody publishes where a capture is under way. Measured on 8,111 decisions
+ * (Wainwright and Osprey, 30 December 2026): a base at the front that was
+ * defended in the last ten minutes, or next to a base the enemy took in that
+ * time, was decided within the next ten minutes in 55 % of the cases (28 %
+ * captured); any other base at the front in 9 % (5 %). The faction that took
+ * the linked base was the one that captured in 83 %.
+ */
+export const CONTESTED_SECS = 600;
+
+/** Factions that can attack a base: they hold a linked one. */
+export function attackers(c: Continent, index: number, owners: Owners): number[] {
+  const own = owners[c.regions[index]!.id];
+  return [...new Set(neighbours(c, index).map((r) => owners[r.id]))].filter((f): f is number => !!f && !!own && f !== own).sort();
+}
+
+/** Probably contested bases, the latest news first. `log`: newest first. */
+export function contested(c: Continent, zone: number, owners: Owners | undefined, log: Change[], now: number): Contested[] {
+  if (!owners) return [];
+  const recent = log.filter((x) => x.zone === zone && x.at > now - CONTESTED_SECS);
+  if (!recent.length) return [];
+  const out: Contested[] = [];
+  c.regions.forEach((region, i) => {
+    const owner = owners[region.id];
+    if (!region.t || region.t === WARPGATE || !owner) return;
+    const from = attackers(c, i, owners);
+    const here = recent.find((x) => x.region === region.id);
+    // just captured and quiet since
+    if (!from.length || (here && !held(here))) return;
+    const linked = neighbours(c, i);
+    const taken = recent.find((x) => !held(x) && x.to !== owner && owners[x.region] === x.to && linked.some((r) => r.id === x.region));
+    if (!here && !taken) return;
+    const order = taken ? [taken.to, ...from.filter((f) => f !== taken.to)] : from;
+    const via = taken && (!here || taken.at > here.at) ? linked.find((r) => r.id === taken.region)! : null;
+    out.push({ region, owner, attackers: order, at: Math.max(here?.at ?? 0, taken?.at ?? 0), via });
+  });
+  return out.sort((a, b) => b.at - a.at);
+}

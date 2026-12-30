@@ -59,6 +59,23 @@ impl FacilityUpdate {
         })
     }
 
+    /// From a row of Census `world_event` (type `FACILITY`), with the id of
+    /// the outfit.
+    pub fn from_history(row: &serde_json::Value) -> Option<(Self, u64)> {
+        let num = |k: &str| row.get(k)?.as_str()?.parse::<u64>().ok();
+        let small = |k: &str| u32::try_from(num(k)?).ok();
+        let e = FacilityControl {
+            timestamp: i64::try_from(num("timestamp")?).ok()?,
+            world_id: small("world_id")?,
+            zone_id: small("zone_id")?,
+            facility_id: small("facility_id")?,
+            new_faction_id: small("faction_new")?,
+            old_faction_id: small("faction_old")?,
+            outfit_id: num("outfit_id").unwrap_or(0),
+        };
+        Some((Self::new(&e)?, e.outfit_id))
+    }
+
     pub fn captured(&self) -> bool {
         self.from != self.to
     }
@@ -70,18 +87,29 @@ pub struct Recent(VecDeque<FacilityUpdate>);
 
 impl Recent {
     pub const KEEP_SECS: i64 = 3600;
-    /// Far more than four servers produce in an hour.
-    const MAX: usize = 1000;
+    /// More than four servers produce in an hour (400 on a busy one).
+    const MAX: usize = 3000;
     /// Census may still name the old owner for a while after a capture.
     const CENSUS_LAG: i64 = 180;
 
-    /// `false`: known already (the stream repeats events after a reconnect).
-    pub fn push(&mut self, u: FacilityUpdate) -> bool {
-        if self
-            .0
+    fn knows(&self, u: &FacilityUpdate) -> bool {
+        self.0
             .iter()
             .any(|x| (x.world_id, x.region, x.at, x.to) == (u.world_id, u.region, u.at, u.to))
-        {
+    }
+
+    /// Adds what happened before the stream was connected; the new ones.
+    pub fn fill(&mut self, older: Vec<FacilityUpdate>) -> Vec<FacilityUpdate> {
+        let mut new = older;
+        new.retain(|u| !self.knows(u));
+        self.0.extend(new.iter().cloned());
+        self.0.make_contiguous().sort_by_key(|x| x.at);
+        new
+    }
+
+    /// `false`: known already (the stream repeats events after a reconnect).
+    pub fn push(&mut self, u: FacilityUpdate) -> bool {
+        if self.knows(&u) {
             return false;
         }
         while self.0.len() >= Self::MAX
@@ -203,6 +231,29 @@ mod tests {
         assert!(!r.push(u(1010)));
         assert!(r.push(u(1005 + Recent::KEEP_SECS)));
         assert_eq!(r.0.len(), 2, "the first one is older than an hour");
+    }
+
+    #[test]
+    fn history_of_census() {
+        let row = serde_json::json!({"facility_id": "201", "faction_old": "1", "faction_new": "3",
+            "duration_held": "364", "objective_id": "0", "timestamp": "900", "zone_id": "2",
+            "world_id": "10", "event_type": "FacilityControl", "outfit_id": "42"});
+        let (old, outfit) = FacilityUpdate::from_history(&row).unwrap();
+        assert_eq!(
+            (old.region, old.from, old.to, old.at, outfit),
+            (2402, 1, 3, 900, 42)
+        );
+        assert_eq!(
+            FacilityUpdate::from_history(&serde_json::json!({"facility_id": "201"})),
+            None
+        );
+        // the stream was faster: older ones go before, known ones are left out
+        let mut r = Recent::default();
+        let now = FacilityUpdate::new(&ev(201, 3, 3, 1000)).unwrap();
+        r.push(now.clone());
+        assert_eq!(r.fill(vec![now.clone(), old.clone()]), vec![old.clone()]);
+        assert_eq!(r.of(10, 1100), vec![old.clone(), now]);
+        assert!(r.fill(vec![old]).is_empty());
     }
 
     #[test]

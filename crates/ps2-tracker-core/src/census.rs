@@ -557,6 +557,30 @@ impl CensusClient {
             .collect())
     }
 
+    /// Captured and defended bases of a server since `after` (unix seconds),
+    /// with the ids of the outfits.
+    pub async fn facility_history(
+        &self,
+        world: u32,
+        after: i64,
+    ) -> Result<Vec<(crate::facility::FacilityUpdate, u64)>, CensusError> {
+        let rows = self
+            .get(
+                "world_event",
+                &[
+                    ("type", "FACILITY".into()),
+                    ("world_id", world.to_string()),
+                    ("after", after.to_string()),
+                    ("c:limit", "1000".into()),
+                ],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .filter_map(crate::facility::FacilityUpdate::from_history)
+            .collect())
+    }
+
     /// Tag of an outfit, its name when it has none.
     pub async fn outfit_tag(&self, outfit_id: u64) -> Result<Option<String>, CensusError> {
         let rows = self

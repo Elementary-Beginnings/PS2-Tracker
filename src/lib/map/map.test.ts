@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import raw from "./regions.json";
-import { CONTINENTS, HALF, KEEP_SECS, addChanges, bounds, changes, continentOf, drawn, gridOf, isFront, kind, neighbours, share, withUpdate, WARPGATE, type Change, type MapData, type Territory } from "./map";
+import { CONTINENTS, HALF, KEEP_SECS, addChanges, attackers, bounds, changes, contested, continentOf, drawn, gridOf, isFront, kind, neighbours, share, withUpdate, WARPGATE, type Change, type MapData, type Territory } from "./map";
 
 const data = raw as unknown as MapData;
 const indar = data[2]!;
@@ -114,5 +114,33 @@ describe("map model", () => {
     expect(withUpdate(before, u).zones[2]![u.region]).toBe(2);
     expect(before.zones[2]![u.region]).toBe(1);
     expect(withUpdate(before, { ...u, world_id: 1 })).toBe(before);
+  });
+
+  describe("probably contested", () => {
+    // a base with two linked bases, none of them a warpgate
+    const at = indar.regions.findIndex((r, i) => r.t && r.t !== WARPGATE && neighbours(indar, i).filter((n) => n.t !== WARPGATE).length > 1);
+    const base = indar.regions[at]!;
+    const [next] = neighbours(indar, at).filter((n) => n.t !== WARPGATE);
+    const owners = { ...all(2, 1), [next!.id]: 2 };
+    const hot = (log: Change[], now = 1100, o = owners) => contested(indar, 2, o, log, now).map((h) => [h.region.id, h.attackers, h.via?.id ?? null]);
+
+    it("is a defended base that an enemy can reach", () => {
+      expect(attackers(indar, at, owners)).toEqual([2]);
+      expect(hot([cap(base.id, 1000, { from: 1, to: 1 })])).toEqual([[base.id, [2], null]]);
+      expect(hot([cap(base.id, 1000, { from: 1, to: 1 })], 1601)).toEqual([]);
+      expect(hot([cap(base.id, 1000, { from: 1, to: 1 })], 1100, all(2, 1))).toEqual([]);
+      expect(hot([cap(base.id, 1000, { from: 1, to: 1, zone: 4 })])).toEqual([]);
+    });
+
+    it("is every enemy base linked to one that was just captured", () => {
+      const h = hot([cap(next!.id, 1000)]);
+      expect(h).toContainEqual([base.id, [2], next!.id]);
+      // not the captured base itself, and only bases of others
+      expect(h.map((x) => x[0])).not.toContain(next!.id);
+      expect(h).toHaveLength(new Set(neighbours(indar, indar.regions.indexOf(next!)).filter((r) => r.t !== WARPGATE)).size);
+      // taken back meanwhile: no way in from there
+      expect(hot([cap(next!.id, 1000)], 1100, all(2, 1))).toEqual([]);
+      expect(contested(indar, 2, undefined, [cap(next!.id, 1000)], 1100)).toEqual([]);
+    });
   });
 });

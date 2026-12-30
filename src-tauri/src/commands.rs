@@ -1698,6 +1698,7 @@ pub async fn territory(app: AppHandle, st: S<'_>, world_id: u32) -> R<Territory>
         return Err(format!("unknown server: {world_id}"));
     }
     crate::map_live::keep_running(&app);
+    crate::map_live::load_history(&app, world_id);
     // held during the request: a second window waits for the same answer
     let mut cache = CACHE.lock().await;
     let known = cache
