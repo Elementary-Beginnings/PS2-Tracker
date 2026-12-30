@@ -68,8 +68,8 @@
     {:else}
       <ul>
         {#each list as c (c.character_id)}
-          {@const f = faction(c.faction)}
-          {@const why = canRemove(list, c)}
+          {const f = $derived(faction(c.faction))}
+          {const why = $derived(canRemove(list, c))}
           <li>
             <span class="fac" style:background={f.color}>{f.short}</span>
             <span class="name">{c.name || c.character_id}{#if c.outfit_tag} <span class="muted">[{c.outfit_tag}]</span>{/if}</span>

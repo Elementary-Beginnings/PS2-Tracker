@@ -105,7 +105,7 @@
     <h3>{t.crosshair.library}</h3>
     <div class="lib">
       {#each items as it (it.file)}
-        <button class="xh" class:sel={it.file === c.file} onclick={() => pick(it.file)} title={it.file}>
+        <button class={['xh', { sel: it.file === c.file }]} onclick={() => pick(it.file)} title={it.file}>
           <img src={it.data_url} alt={it.file} style:width={`${it.width * 3 <= 120 ? it.width * 3 : 120}px`} />
           <span class="small muted">{it.file.replace(/\.png$/, "")}<br />{t.crosshair.sizeLabel(it.width, it.height)}{#if it.builtin} · {t.crosshair.builtin}{/if}</span>
         </button>

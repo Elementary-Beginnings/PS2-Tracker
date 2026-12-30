@@ -270,7 +270,7 @@
       <thead>
         <tr>
           {#each COLS as c (c.k)}
-            <th class:num={c.num} aria-sort={sortKey === c.k ? (desc ? "descending" : "ascending") : "none"}>
+            <th class={{ num: c.num }} aria-sort={sortKey === c.k ? (desc ? "descending" : "ascending") : "none"}>
               <button class="th" onclick={() => sortBy(c.k)}>{c.l}{sortKey === c.k ? (desc ? " ▼" : " ▲") : ""}</button>
             </th>
           {/each}
@@ -279,12 +279,12 @@
       </thead>
       <tbody>
         {#each sorted.filter((r) => !hidden.has(r.character_id)) as r (r.character_id)}
-          <tr class:own={r.own}>
+          <tr class={{ own: r.own }}>
             <td>
               <span class="fac" style:background={faction(r.faction_id).color}>{faction(r.faction_id).short}</span>
               {r.name}{#if r.own} <span class="badge">{t.squad.you}</span>{/if}
             </td>
-            <td><span class="dot" class:on={r.online}></span> {r.online ? t.squad.online : t.squad.offline}</td>
+            <td><span class={['dot', { on: r.online }]}></span> {r.online ? t.squad.online : t.squad.offline}</td>
             <td><ClassIcon cls={r.online ? r.class : null} /> {r.online && r.class ? t.classes.short[r.class] : ""}</td>
             <td class="loc">{(r.online && locationLabel(r)) || "–"}</td>
             <td class="num">{num(r.kd, 2)}</td>
@@ -344,7 +344,7 @@
       </thead>
       <tbody>
         {#each shownEntries as e (e.character_id)}
-          <tr class:former={e.status === "former"}>
+          <tr class={{ former: e.status === "former" }}>
             <td><input type="checkbox" checked={selected.includes(e.character_id)} onchange={(ev) => toggleSel(e.character_id, ev.currentTarget.checked)} aria-label={t.squad.manage.select(e.name)} /></td>
             <td><span class="fac" style:background={faction(e.faction_id).color}>{faction(e.faction_id).short}</span>{e.name}</td>
             <td><span class="badge st-{e.status}">{t.squad.manage.status[e.status]}</span></td>

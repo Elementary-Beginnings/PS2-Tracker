@@ -167,17 +167,17 @@
     {#if o.auto_hide}<GameWindowPicker {config} {save} {notify} />{/if}
     <h3>{t.overlay.position}</h3>
     <div class="row">
-      <button class:primary={!edit} onclick={toggleEdit}>{edit ? t.overlay.finishMove : t.overlay.moveMode(o.hotkey_edit)}</button>
+      <button class={{ primary: !edit }} onclick={toggleEdit}>{edit ? t.overlay.finishMove : t.overlay.moveMode(o.hotkey_edit)}</button>
     </div>
     <p class="muted small">{t.overlay.moveHint}</p>
     {#each [{ k: "stats" as Obj, l: t.overlay.statsObject }, { k: "popup" as Obj, l: t.overlay.popupObject }] as ob (ob.k)}
-      {@const p = getPos(ob.k)}
+      {const p = $derived(getPos(ob.k))}
       <fieldset class="obj">
         <legend>{ob.l}</legend>
         <div class="row">
           <div class="anchors" role="radiogroup" aria-label={`${ob.l}: ${t.overlay.anchor}`}>
             {#each ANCHORS as a (a)}
-              <button role="radio" aria-checked={p.anchor === a} class:on={p.anchor === a} class="a-{a}" onclick={() => setAnchor(ob.k, a)} title={t.overlay.anchors[a]}>
+              <button role="radio" aria-checked={p.anchor === a} class={[`a-${a}`, { on: p.anchor === a }]} onclick={() => setAnchor(ob.k, a)} title={t.overlay.anchors[a]}>
                 <span class="sr-only">{t.overlay.anchors[a]}</span>
               </button>
             {/each}
@@ -252,9 +252,9 @@
       <legend>{t.overlay.layout.tiles}</legend>
       <ul class="order">
         {#each tileList as k (k)}
-          {@const on = activeTiles.includes(k)}
-          {@const i = activeTiles.indexOf(k)}
-          <li class:off={!on}>
+          {const on = $derived(activeTiles.includes(k))}
+          {const i = $derived(activeTiles.indexOf(k))}
+          <li class={{ off: !on }}>
             <label class="check"><input type="checkbox" checked={on} onchange={(e) => toggleTile(k, e.currentTarget.checked)} /> {t.overlay.layout.tileNames[k]}</label>
             <span class="spacer"></span>
             <button class="mini-b" disabled={!on || i === 0} onclick={() => moveTile(k, -1)} aria-label={t.overlay.layout.up(t.overlay.layout.tileNames[k] ?? k)}>▲</button>

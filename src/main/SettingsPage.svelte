@@ -127,7 +127,7 @@
       <legend>{t.settings.theme}</legend>
       <div class="themes">
         {#each [["dark", t.settings.themeDark], ["light", t.settings.themeLight], ["system", t.settings.themeSystem]] as [v, l] (v)}
-          <label class="check theme-opt" class:on={config.ui.theme === v}
+          <label class={['check theme-opt', { on: config.ui.theme === v }]}
             ><input type="radio" name="theme" value={v} bind:group={config.ui.theme} onchange={() => save()} /> {l}</label
           >
         {/each}

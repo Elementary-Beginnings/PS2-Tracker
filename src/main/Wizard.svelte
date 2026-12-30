@@ -80,7 +80,7 @@
 <div class="backdrop">
   <div class="dialog card" role="dialog" aria-modal="true" aria-labelledby="wiz-title">
     <div class="steps" aria-hidden="true">
-      {#each [1, 2, 3] as n (n)}<span class:on={step >= n}>{n}</span>{/each}
+      {#each [1, 2, 3] as n (n)}<span class={{ on: step >= n }}>{n}</span>{/each}
     </div>
     {#if step === 1}
       <h2 id="wiz-title">{t.wizard.step1Title}</h2>
@@ -105,7 +105,7 @@
         <button type="submit" disabled={busy || !name.trim()}>{t.wizard.search}</button>
       </form>
       {#if found}
-        {@const f = faction(found.faction_id)}
+        {const f = $derived(faction(found.faction_id))}
         <div class="result" style:--fc={f.color}>
           <span class="fac">{f.short}</span>
           <strong>{found.name}</strong>

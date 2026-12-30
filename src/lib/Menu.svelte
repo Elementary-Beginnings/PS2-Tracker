@@ -85,8 +85,7 @@
 
 <button
   bind:this={trigger}
-  class="menu-trigger"
-  class:primary
+  class={['menu-trigger', { primary }]}
   aria-haspopup="menu"
   aria-expanded={open}
   aria-controls={id}
@@ -114,7 +113,7 @@
       {:else}
         <button
           role="menuitem"
-          class:danger={it.danger}
+          class={{ danger: it.danger }}
           disabled={it.disabled}
           title={it.title}
           onclick={() => {

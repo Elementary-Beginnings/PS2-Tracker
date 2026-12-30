@@ -132,8 +132,7 @@
 
 <div
   bind:this={root}
-  class="pop"
-  class:demo={demo && !preview}
+  class={['pop', { demo: demo && !preview }]}
   data-bg={demo && !preview ? (params.get("bg") ?? "dark") : null}
   style:font-size={`${16 * factor}px`}
   role="presentation"
@@ -141,10 +140,7 @@
   {#if useImage && bg}
     <div
       bind:this={frame}
-      class="img"
-      class:pixel={scale > 1}
-      class:on={visible}
-      class:anim={paint && !preview}
+      class={['img', { pixel: scale > 1, on: visible, anim: paint && !preview }]}
       style:width={`${(bg.width * scale) / dpr}px`}
       style:height={`${(bg.height * scale) / dpr}px`}
       style:background-image={paint ? `url(${bg.data_url})` : "none"}
@@ -157,10 +153,7 @@
   {:else}
     <div
       bind:this={frame}
-      class="box style-{o.popup_style ?? 'plain'}"
-      class:on={visible}
-      class:paint
-      class:anim={paint && !preview}
+      class={[`box style-${o.popup_style ?? 'plain'}`, { on: visible, paint, anim: paint && !preview }]}
       style:--op={o.popup_opacity ?? 1}
     >
       {#if content}<div class="txt"><strong>{content.title}</strong>{#if content.text}<span>{content.text}</span>{/if}</div>{/if}

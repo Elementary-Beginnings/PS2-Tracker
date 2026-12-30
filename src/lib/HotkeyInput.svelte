@@ -60,9 +60,7 @@
   <button
     {id}
     type="button"
-    class="rec"
-    class:recording
-    class:conflict
+    class={['rec', { recording, conflict }]}
     aria-describedby={conflict ? `${id}-c` : undefined}
     onclick={() => (recording = !recording)}
     {onkeydown}

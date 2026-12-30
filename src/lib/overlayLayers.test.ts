@@ -35,6 +35,6 @@ describe("overlay background layers", () => {
   it("blurs the backdrop only in the OBS source", () => {
     const blur = all.filter(([, body]) => body.includes("backdrop-filter")).map(([sel]) => sel);
     expect(blur).toEqual([".obs .card"]);
-    expect(overlay).toContain("class:obs");
+    expect(overlay).toContain("class={[`ov style-${o.style}`, { obs,");
   });
 });
