@@ -9,7 +9,7 @@
   import raw from "./regions.json";
   import { demoTerritory } from "./demo";
   import {
-    CONTINENTS, HALF, MAP_WORLDS, SQUARE, addChanges, bounds, changes, continentOf, drawn, gridOf, held, isFront, kind, neighbours, share, typeName, withUpdate,
+    CONTINENTS, HALF, MAP_WORLDS, SQUARE, addChanges, attackers, bounds, changes, contested, continentOf, drawn, gridOf, held, isFront, kind, neighbours, share, WARPGATE, typeName, withUpdate,
     type Change, type FacilityUpdate, type MapData, type Region, type Territory,
   } from "./map";
 
@@ -22,8 +22,8 @@
   const FRESH_SECS = 300;
   const STORE = "map-view";
 
-  interface Prefs { world: number; zone: number; follow: boolean; terrain: boolean; lattice: boolean; grid: boolean; names: boolean; panel: boolean }
-  const prefs = $state<Prefs>({ world: 10, zone: 2, follow: true, terrain: true, lattice: true, grid: false, names: false, panel: true });
+  interface Prefs { world: number; zone: number; follow: boolean; terrain: boolean; lattice: boolean; grid: boolean; names: boolean; contested: boolean; panel: boolean }
+  const prefs = $state<Prefs>({ world: 10, zone: 2, follow: true, terrain: true, lattice: true, grid: false, names: false, contested: true, panel: true });
   try {
     Object.assign(prefs, JSON.parse(localStorage.getItem(STORE) ?? "{}"));
   } catch {
@@ -88,7 +88,7 @@
     const shown = () => !document.hidden && refresh();
     document.addEventListener("visibilitychange", shown);
     // another service ID or a new connection: try again at once
-    const un = inTauri() ? [on("config-changed", () => refresh()), on("facility-control", update)] : [];
+    const un = inTauri() ? [on("config-changed", () => refresh()), on("facility-control", update), on("facility-history", () => refresh())] : [];
     return () => {
       clearInterval(poll);
       clearInterval(clock);
@@ -123,6 +123,9 @@
   const shares = $derived(new Map<number, ReturnType<typeof share>>(CONTINENTS.map((c) => [c.id, share(data[c.id]!, live?.zones[c.id])])));
   /** Region → held (true) or captured; the newest entry counts. */
   const fresh = $derived(new Map(log.filter((c) => c.zone === prefs.zone && c.at > now - FRESH_SECS).toReversed().map((c) => [c.region, held(c)])));
+  /** Probably fought over right now (see `contested`). */
+  const hot = $derived(prefs.contested ? contested(cont, prefs.zone, owners, log, now) : []);
+  const hotBy = $derived(new Map(hot.map((h) => [h.region.id, h])));
   let selectedId = $state<number | null>(null);
   const selIndex = $derived(cont.regions.findIndex((r) => r.id === selectedId));
   const selected = $derived(selIndex < 0 ? null : cont.regions[selIndex]!);
@@ -253,7 +256,7 @@
   const named = (r: Region) => {
     if (!r.p) return false;
     const kd = kind(r.t);
-    return prefs.names || r.id === selectedId || fresh.has(r.id) || kd === "major" || kd === "gate" || (kd === "large" ? k < 7.5 : k < 4.5);
+    return prefs.names || r.id === selectedId || fresh.has(r.id) || hotBy.has(r.id) || kd === "major" || kd === "gate" || (kd === "large" ? k < 7.5 : k < 4.5);
   };
   const pct = (n: number, total: number) => (total ? Math.round((n * 100) / total) : 0);
   const regionName = (zone: number, id: number) => data[zone]?.regions.find((r) => r.id === id)?.n ?? "?";
@@ -306,6 +309,17 @@
           {const f = $derived(owners?.[r.id] ?? 0)}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
           <path {d} class={["region", { sel: r.id === selectedId }]} style:--fc={f ? `var(--f${f})` : "var(--muted)"} onclick={() => choose(r.id)} />
+        {/each}
+        <defs>
+          {#each [1, 2, 3, 4] as f (f)}
+            <pattern id="hot-{f}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="scale({k}) rotate(45)">
+              <rect width="4" height="9" style:fill="var(--f{f})" />
+            </pattern>
+          {/each}
+        </defs>
+        {#each shapes as { r, d } (r.id)}
+          {const h = $derived(hotBy.get(r.id))}
+          {#if h}<path {d} class="hot" fill="url(#hot-{h.attackers[0]})" />{/if}
         {/each}
         {#each shapes as { r, d } (r.id)}
           {#if fresh.has(r.id)}<path {d} class={["fresh", { held: fresh.get(r.id) }]} />{/if}
@@ -362,6 +376,7 @@
       <div class="layers">
         <button class={["tg", { on: prefs.terrain }]} aria-pressed={prefs.terrain} onclick={() => (prefs.terrain = !prefs.terrain)}>{t.map.terrain}</button>
         <button class={["tg", { on: prefs.lattice }]} aria-pressed={prefs.lattice} onclick={() => (prefs.lattice = !prefs.lattice)}>{t.map.lattice}</button>
+        <button class={["tg", { on: prefs.contested }]} aria-pressed={prefs.contested} title={t.map.contestedHint} onclick={() => (prefs.contested = !prefs.contested)}>{t.map.contested}</button>
         <button class={["tg", { on: prefs.names }]} aria-pressed={prefs.names} onclick={() => (prefs.names = !prefs.names)}>{t.map.names}</button>
         <button class={["tg", { on: prefs.grid }]} aria-pressed={prefs.grid} onclick={() => (prefs.grid = !prefs.grid)}>{t.map.grid}</button>
         <button class={["tg", { on: prefs.panel }]} aria-pressed={prefs.panel} onclick={() => (prefs.panel = !prefs.panel)}>{t.map.panel}</button>
@@ -397,6 +412,10 @@
             <div class="sh"><h2>{selected.n || t.map.territory}</h2><button class="close" aria-label={t.map.close} onclick={() => (selectedId = null)}><Icon name="x" size={14} /></button></div>
             <p class="small muted">{typeName(selected.t)}{selected.p ? ` · ${gridOf(selected.p)}` : ""}</p>
             {#if f}<p><span class="fac" style:--fc="var(--f{f})">{faction(f).short}</span> {t.map.heldBy(faction(f).name)}</p>{/if}
+            {#if owners && selected.t && selected.t !== WARPGATE}
+              {const by = $derived(attackers(cont, selIndex, owners))}
+              <p class="small muted">{by.length ? t.map.openTo(by.map((x) => faction(x).short).join(", ")) : t.map.notOpen}{#if hotBy.has(selected.id)}{" "}<span class="hotnow">{t.map.contestedNow}</span>{/if}</p>
+            {/if}
             {#if linked.length}
               <h3>{t.map.linked}</h3>
               <ul>
@@ -408,6 +427,21 @@
                 {/each}
               </ul>
             {/if}
+          </section>
+        {/if}
+
+        {#if prefs.contested && hot.length}
+          <section>
+            <h2 title={t.map.contestedHint}>{t.map.contestedTitle}</h2>
+            <ul>
+              {#each hot.slice(0, 8) as h (h.region.id)}
+                <li><button class="item" onclick={() => (selectedId = h.region.id)}>
+                  <span class="fac" style:--fc="var(--f{h.attackers[0]})">{faction(h.attackers[0]!).short}</span>
+                  <span class="cap"><span>{h.region.n}</span><span class="small muted">{t.map.heldBy(faction(h.owner).short)} · {h.via ? t.map.via(h.via.n) : t.map.defended} · {ago(h.at, now)}</span></span>
+                </button></li>
+              {/each}
+            </ul>
+            <p class="small muted">{t.map.contestedNote}</p>
           </section>
         {/if}
 
@@ -612,6 +646,14 @@
     stroke-width: 2.5px;
     animation: pulse 2s ease-in-out infinite;
   }
+  /* probably contested: stripes in the colour of the attacker */
+  .hot {
+    opacity: 0.75;
+    pointer-events: none;
+  }
+  .hotnow {
+    color: var(--warn);
+  }
   /* defended: a calm line, no change of the owner */
   .fresh.held {
     stroke: var(--text);
@@ -810,6 +852,8 @@
   .cap {
     display: grid;
     min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .foot {
     margin-top: auto;

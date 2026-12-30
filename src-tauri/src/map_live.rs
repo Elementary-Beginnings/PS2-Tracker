@@ -1,7 +1,7 @@
 //! Captured and defended bases the moment they happen: a connection to the
 //! event stream that only runs while a window shows the map.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use ps2_tracker_core::ess::{self, EssConfig, EssUpdate};
@@ -18,6 +18,8 @@ use crate::state::{lock, now};
 /// The views ask every 30 seconds; without a view the connection ends.
 const IDLE_SECS: i64 = 120;
 const EVENT: &str = "facility-control";
+/// The last hour is there: the windows ask for the territory again.
+const HISTORY: &str = "facility-history";
 
 #[derive(Default)]
 struct Live {
@@ -28,6 +30,8 @@ struct Live {
     running: Option<(String, watch::Sender<bool>)>,
     /// Outfit id → tag, `None`: no such outfit.
     outfits: HashMap<u64, Option<String>>,
+    /// Servers whose last hour is loaded and continued by the stream.
+    history: HashSet<u32>,
 }
 
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
@@ -73,6 +77,42 @@ pub fn keep_running(app: &AppHandle) {
     }
 }
 
+/// What happened on the server before the stream was connected, once per
+/// connection.
+pub fn load_history(app: &AppHandle, world: u32) {
+    if !with(|l| l.connected && l.history.insert(world)) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let after = now() - Recent::KEEP_SECS;
+        let rows = match state(&app).census().facility_history(world, after).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, world, "last hour of captures not loaded");
+                // the next request of the map tries again
+                with(|l| l.history.remove(&world));
+                return;
+            }
+        };
+        let outfits: HashMap<(u32, i64), u64> = rows
+            .iter()
+            .filter(|(u, id)| u.captured() && *id != 0)
+            .map(|(u, id)| ((u.region, u.at), *id))
+            .collect();
+        let new = with(|l| l.recent.fill(rows.into_iter().map(|(u, _)| u).collect()));
+        if let Err(e) = app.emit(HISTORY, world) {
+            tracing::warn!(error = %e, "last hour not announced");
+        }
+        // newest first: these are at the top of the list
+        for u in new.into_iter().rev() {
+            if let Some(id) = outfits.get(&(u.region, u.at)) {
+                add_outfit(app.clone(), u, *id).await;
+            }
+        }
+    });
+}
+
 async fn run(app: AppHandle, sid: String, stop: watch::Receiver<bool>) {
     let (tx, mut rx) = mpsc::channel(64);
     let (_none, characters) = watch::channel(Vec::new());
@@ -88,7 +128,15 @@ async fn run(app: AppHandle, sid: String, stop: watch::Receiver<bool>) {
             u = rx.recv() => match u {
                 // replaced by a connection with another service ID
                 None => return,
-                Some(EssUpdate::Connected) => with(|l| l.connected = true),
+                Some(EssUpdate::Connected) => {
+                    with(|l| {
+                        l.connected = true;
+                        // fills the gap since the last connection as well
+                        l.history.clear();
+                    });
+                    // the windows ask again, which loads the last hour
+                    let _ = app.emit(HISTORY, 0);
+                }
                 Some(EssUpdate::Disconnected { .. }) => with(|l| l.connected = false),
                 Some(EssUpdate::Event(GameEvent::FacilityControl(e))) => {
                     let Some(u) = FacilityUpdate::new(&e) else { continue };

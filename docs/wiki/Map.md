@@ -26,10 +26,12 @@ default setting (XWayland) the app can place it.
   the owner. The buttons at the bottom left switch terrain, lattice, names, grid
   and details.
 - **Lattice**: links between two factions are dashed; that is the front line.
-- **Click a base** for its type, grid square, owner and connected bases.
+- **Click a base** for its type, grid square, owner, connected bases and the
+  factions that can attack it (they hold a linked base).
+- **Contested** stripes bases that are probably fought over, in the colour of
+  the likely attacker, and lists them; see [below](#probably-contested).
 - **Latest captures** lists bases that were captured or defended in the last
-  hour, as far back as the map has been open; a capture names the outfit if it
-  was one. They stay marked on the map for five minutes: a pulsing line for a
+  hour; a capture names the outfit if it was one. They stay marked on the map for five minutes: a pulsing line for a
   capture, a calm dotted one for a defence. A click shows the base.
 
 Drag to move, scroll to zoom. Keyboard: arrow keys, `+`, `-`, `0` for the whole
@@ -43,9 +45,27 @@ request every 30 seconds. Both run only while a map is visible. *Live* at the
 bottom of the details means that the event stream is connected; without it a
 capture shows up with the next request.
 
-A base that is **being** captured cannot be shown: neither source says where a
-capture is under way or how much time is left, only how it ended. The map also
-cannot show players or your own position: Census does not publish them.
+### Probably contested
+
+Neither source says where a capture is under way or how much time is left, only
+how it ended. The map therefore estimates. A base counts as contested when an
+enemy holds a linked base and, in the last ten minutes,
+
+- the base was defended, or
+- the enemy captured one of the linked bases.
+
+Measured on 8,111 decisions of two servers (29 and 30 December 2026):
+
+| | decided within 10 minutes | captured within 10 minutes |
+|---|---|---|
+| probably contested | 56 % | 26 % |
+| other bases at the front | 7 % | 3 % |
+
+When such a base was captured, the attacker shown was right in 85 % of the
+cases. A fight that has just begun at a quiet base is missing until something is
+decided there or next to it.
+
+The map cannot show players or your own position: Census does not publish them.
 
 The terrain pictures are game graphics and not part of the app. The first time a
 continent is shown, its picture (up to 800 KB) is downloaded from the ELME player
