@@ -1,6 +1,6 @@
 // Sample control for the browser preview and the screenshots: each base goes
 // to the nearest warpgate.
-import { CONTINENTS, WARPGATE, type MapData, type Territory } from "./map";
+import { CONTINENTS, WARPGATE, type FacilityUpdate, type MapData, type Territory } from "./map";
 
 export function demoTerritory(data: MapData, world_id: number, step = 0): Territory {
   const zones: Territory["zones"] = {};
@@ -16,5 +16,15 @@ export function demoTerritory(data: MapData, world_id: number, step = 0): Territ
       }),
     );
   });
-  return { world_id, fetched_at: Math.floor(Date.now() / 1000), zones };
+  const now = Math.floor(Date.now() / 1000);
+  const events: FacilityUpdate[] = CONTINENTS.flatMap(({ id }) =>
+    data[id]!.regions
+      .filter((r) => r.t && r.t !== WARPGATE)
+      .slice(20, 24)
+      .map((r, i) => {
+        const to = zones[id]![r.id]!;
+        return { world_id, zone: id, region: r.id, from: i % 2 ? to : (to % 3) + 1, to, at: now - 700 + i * 220, outfit: i === 2 ? "DEMO" : null };
+      }),
+  );
+  return { world_id, fetched_at: now, zones, events, live: true };
 }

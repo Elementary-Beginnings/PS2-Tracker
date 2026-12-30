@@ -9,8 +9,8 @@
   import raw from "./regions.json";
   import { demoTerritory } from "./demo";
   import {
-    CONTINENTS, HALF, MAP_WORLDS, SQUARE, bounds, changes, continentOf, drawn, gridOf, isFront, kind, neighbours, share, typeName,
-    type Change, type MapData, type Region, type Territory,
+    CONTINENTS, HALF, MAP_WORLDS, SQUARE, addChanges, bounds, changes, continentOf, drawn, gridOf, held, isFront, kind, neighbours, share, typeName, withUpdate,
+    type Change, type FacilityUpdate, type MapData, type Region, type Territory,
   } from "./map";
 
   /** The map with its bar and side panel; `actions`: buttons at the end of the bar. */
@@ -18,8 +18,7 @@
 
   const data = raw as unknown as MapData;
   const REFRESH_MS = 30_000;
-  /** Captures stay in the list for an hour and are marked on the map for five minutes. */
-  const KEEP_SECS = 3600;
+  /** Captured and defended bases are marked on the map for five minutes. */
   const FRESH_SECS = 300;
   const STORE = "map-view";
 
@@ -56,13 +55,20 @@
     try {
       const next = inTauri() ? await api.territory(world) : demoTerritory(data, world, demoStep++);
       if (mine !== request) return;
-      if (live?.world_id === world && next.fetched_at === live.fetched_at) return;
-      log = [...changes(live, next, data), ...log].filter((c) => c.at > next.fetched_at - KEEP_SECS);
+      log = addChanges(log, [...changes(live, next, data), ...next.events], Date.now() / 1000);
       live = next;
       error = null;
     } catch (e) {
       if (mine === request) error = errorText(e);
     }
+  }
+
+  function update(u: FacilityUpdate) {
+    // before the first answer: that one brings the event along
+    if (!live || u.world_id !== prefs.world) return;
+    now = Date.now() / 1000;
+    live = withUpdate(live, u);
+    log = addChanges(log, [u], now);
   }
 
   $effect(() => {
@@ -82,12 +88,12 @@
     const shown = () => !document.hidden && refresh();
     document.addEventListener("visibilitychange", shown);
     // another service ID or a new connection: try again at once
-    const un = inTauri() ? on("config-changed", () => refresh()) : null;
+    const un = inTauri() ? [on("config-changed", () => refresh()), on("facility-control", update)] : [];
     return () => {
       clearInterval(poll);
       clearInterval(clock);
       document.removeEventListener("visibilitychange", shown);
-      un?.then((f) => f());
+      for (const u of un) u.then((f) => f());
     };
   });
 
@@ -115,7 +121,8 @@
   const contName = $derived(CONTINENTS.find((c) => c.id === prefs.zone)!.name);
   const owners = $derived(live?.zones[prefs.zone]);
   const shares = $derived(new Map<number, ReturnType<typeof share>>(CONTINENTS.map((c) => [c.id, share(data[c.id]!, live?.zones[c.id])])));
-  const fresh = $derived(new Set(log.filter((c) => c.zone === prefs.zone && c.at > now - FRESH_SECS).map((c) => c.region)));
+  /** Region → held (true) or captured; the newest entry counts. */
+  const fresh = $derived(new Map(log.filter((c) => c.zone === prefs.zone && c.at > now - FRESH_SECS).toReversed().map((c) => [c.region, held(c)])));
   let selectedId = $state<number | null>(null);
   const selIndex = $derived(cont.regions.findIndex((r) => r.id === selectedId));
   const selected = $derived(selIndex < 0 ? null : cont.regions[selIndex]!);
@@ -301,7 +308,7 @@
           <path {d} class={["region", { sel: r.id === selectedId }]} style:--fc={f ? `var(--f${f})` : "var(--muted)"} onclick={() => choose(r.id)} />
         {/each}
         {#each shapes as { r, d } (r.id)}
-          {#if fresh.has(r.id)}<path {d} class="fresh" />{/if}
+          {#if fresh.has(r.id)}<path {d} class={["fresh", { held: fresh.get(r.id) }]} />{/if}
         {/each}
         {#if selected}<path d={path(selected)} class="outline" />{/if}
         {#if prefs.grid}
@@ -408,10 +415,10 @@
           <h2>{t.map.captures}</h2>
           {#if log.length}
             <ul>
-              {#each log.slice(0, 40) as c (`${c.region}-${c.at}`)}
+              {#each log.slice(0, 40) as c (`${c.region}-${c.at}-${c.to}-${held(c)}`)}
                 <li><button class="item" onclick={() => show(c)}>
                   <span class="fac" style:--fc="var(--f{c.to})">{faction(c.to).short}</span>
-                  <span class="cap"><span>{regionName(c.zone, c.region)}</span><span class="small muted">{CONTINENTS.find((x) => x.id === c.zone)?.name}{c.from ? ` · ${t.map.from(faction(c.from).short)}` : ""} · {ago(c.at, now)}</span></span>
+                  <span class="cap"><span>{regionName(c.zone, c.region)}{#if c.outfit}{" "}<span class="muted">[{c.outfit}]</span>{/if}</span><span class="small muted">{CONTINENTS.find((x) => x.id === c.zone)?.name} · {held(c) ? t.map.defended : c.from ? t.map.from(faction(c.from).short) : t.map.captured} · {ago(c.at, now)}</span></span>
                 </button></li>
               {/each}
             </ul>
@@ -419,7 +426,7 @@
             <p class="small muted">{t.map.noCaptures}</p>
           {/if}
         </section>
-        {#if live}<p class={["small foot", stale ? "warn" : "muted"]}>{t.map.updated(ago(live.fetched_at, now))}</p>{/if}
+        {#if live}<p class={["small foot", stale ? "warn" : "muted"]}>{live.live ? t.map.live : t.map.updated(ago(live.fetched_at, now))}</p>{/if}
       </aside>
     {/if}
   </div>
@@ -604,6 +611,15 @@
     stroke: var(--warn);
     stroke-width: 2.5px;
     animation: pulse 2s ease-in-out infinite;
+  }
+  /* defended: a calm line, no change of the owner */
+  .fresh.held {
+    stroke: var(--text);
+    stroke-dasharray: 2 5;
+    animation: none;
+  }
+  .terrain .fresh.held {
+    stroke: #fff;
   }
   @keyframes pulse {
     50% {

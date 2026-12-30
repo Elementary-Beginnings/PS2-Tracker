@@ -28,13 +28,24 @@ export interface Territory {
   world_id: number;
   fetched_at: number;
   zones: Record<number, Owners>;
+  /** The last hour, oldest first. */
+  events: FacilityUpdate[];
+  /** Captures arrive at once, not only with the next answer of Census. */
+  live: boolean;
 }
+/** A base that changed hands, or was held (`from` equals `to`). */
 export interface Change {
   zone: number;
   region: number;
   from: number | null;
   to: number;
   at: number;
+  /** Tag of the outfit that captured the base. */
+  outfit?: string | null;
+}
+/** Event `facility-control`; comes a second time when the outfit is known. */
+export interface FacilityUpdate extends Change {
+  world_id: number;
 }
 
 export const HALF = 4096;
@@ -159,4 +170,33 @@ export function changes(prev: Territory | null, next: Territory, data: MapData):
     }
   }
   return out;
+}
+
+export const held = (c: Change): boolean => c.from === c.to;
+
+/** Captures stay in the list for an hour. */
+export const KEEP_SECS = 3600;
+/** The same news from two sources, or one base held several times in a row. */
+const SAME_SECS = 300;
+/** So many bases of a continent at once: it opened or was locked. */
+const BULK = 10;
+const BULK_SECS = 15;
+
+/** The log with the new entries, newest first. */
+export function addChanges(log: Change[], add: Change[], now: number): Change[] {
+  let out = log;
+  for (const c of add) {
+    const same = (x: Change) => x.zone === c.zone && x.region === c.region && x.to === c.to && held(x) === held(c) && Math.abs(x.at - c.at) < SAME_SECS;
+    const old = out.filter(same);
+    const newest = old.reduce((a, b) => (b.at > a.at ? b : a), c);
+    out = [{ ...newest, outfit: c.outfit ?? newest.outfit ?? old.find((x) => x.outfit)?.outfit }, ...out.filter((x) => !same(x))];
+  }
+  const bulk = (c: Change) => !held(c) && out.filter((x) => x.zone === c.zone && !held(x) && Math.abs(x.at - c.at) <= BULK_SECS).length >= BULK;
+  return out.filter((c) => c.at > now - KEEP_SECS && !bulk(c)).sort((a, b) => b.at - a.at);
+}
+
+/** The territory after one base changed hands. */
+export function withUpdate(t: Territory, u: FacilityUpdate): Territory {
+  if (t.world_id !== u.world_id || t.zones[u.zone]?.[u.region] === u.to) return t;
+  return { ...t, zones: { ...t.zones, [u.zone]: { ...t.zones[u.zone], [u.region]: u.to } } };
 }

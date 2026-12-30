@@ -27,6 +27,7 @@ pub mod crosshair;
 #[cfg(feature = "app")]
 pub mod ess;
 pub mod events;
+pub mod facility;
 #[cfg(feature = "app")]
 pub mod hitfx;
 #[cfg(feature = "app")]

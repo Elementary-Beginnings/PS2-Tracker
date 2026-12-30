@@ -42,6 +42,10 @@ pub struct EssConfig {
     pub url: String,
     /// Diagnostics only: subscribe to all characters of a server instead of single ones.
     pub probe_world: Option<u32>,
+    /// Captured and defended bases of these servers instead of characters.
+    /// Always on a connection of its own: with server and character events in
+    /// one subscription the stream sends the character events of everyone.
+    pub facility_worlds: Vec<u32>,
 }
 
 /// Without the service ID (logs).
@@ -53,6 +57,7 @@ impl std::fmt::Debug for EssConfig {
             .field("idle_timeout", &self.idle_timeout)
             .field("url", &self.url)
             .field("probe_world", &self.probe_world)
+            .field("facility_worlds", &self.facility_worlds)
             .finish()
     }
 }
@@ -78,10 +83,32 @@ impl EssConfig {
             idle_timeout: Duration::from_secs(90),
             url: default_url(),
             probe_world: None,
+            facility_worlds: Vec::new(),
         }
     }
 
+    /// Captured and defended bases of whole servers.
+    pub fn facilities(service_id: impl Into<String>, worlds: &[u32]) -> Self {
+        Self {
+            facility_worlds: worlds.to_vec(),
+            ..Self::new(service_id, Vec::new())
+        }
+    }
+
+    fn whole_worlds(&self) -> bool {
+        self.probe_world.is_some() || !self.facility_worlds.is_empty()
+    }
+
     pub fn subscribe(&self) -> String {
+        if !self.facility_worlds.is_empty() {
+            return json!({
+                "service": "event",
+                "action": "subscribe",
+                "worlds": self.facility_worlds.iter().map(u32::to_string).collect::<Vec<_>>(),
+                "eventNames": ["FacilityControl"],
+            })
+            .to_string();
+        }
         match self.probe_world {
             Some(w) => json!({
                 "service": "event",
@@ -199,12 +226,13 @@ async fn session(
     };
     // the current list, not the one from the start of the task
     let mut current = characters.borrow_and_update().clone();
-    if current.is_empty() && cfg.probe_world.is_none() {
+    if current.is_empty() && !cfg.whole_worlds() {
         return "no characters configured".into();
     }
-    let first = match cfg.probe_world {
-        Some(_) => cfg.subscribe(),
-        None => subscribe_message(&current),
+    let first = if cfg.whole_worlds() {
+        cfg.subscribe()
+    } else {
+        subscribe_message(&current)
     };
     if let Err(e) = ws.send(Message::text(first)).await {
         return format!("subscribe failed: {e}");
@@ -334,6 +362,15 @@ mod tests {
             (c, clear["action"].as_str(), clear["characters"].clone()),
             (1, Some("clearSubscribe"), json!(["1"]))
         );
+    }
+
+    #[test]
+    fn facilities_without_character_events() {
+        let c = EssConfig::facilities("x", &[10, 1]);
+        let m: serde_json::Value = serde_json::from_str(&c.subscribe()).unwrap();
+        assert_eq!(m["worlds"], json!(["10", "1"]));
+        assert_eq!(m["eventNames"], json!(["FacilityControl"]));
+        assert!(m.get("characters").is_none());
     }
 
     #[test]
