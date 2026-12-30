@@ -5,6 +5,8 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.0] – 2026-12-30
+
 ### Added
 
 - **Map:** who holds which base on every continent, with lattice, front lines, shares per faction and the latest captures. It opens in its own window for a second monitor (Map page or tray), remembers its place, follows the server and continent of your session, and can start with the app. Terrain pictures lie behind the territories; each is downloaded once from the ELME player guide and then cached.
