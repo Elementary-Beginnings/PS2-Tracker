@@ -19,7 +19,7 @@
   import Icon from "../lib/Icon.svelte";
   import type { IconName } from "../lib/icons";
 
-  type Page = "live" | "sessions" | "analytics" | "squad" | "characters" | "overlay" | "crosshair" | "voice" | "settings";
+  type Page = "live" | "sessions" | "analytics" | "squad" | "map" | "characters" | "overlay" | "crosshair" | "voice" | "settings";
   const groups: { title: string | null; items: { id: Page; label: string; icon: IconName }[] }[] = [
     {
       title: t.nav.groupSession,
@@ -28,6 +28,7 @@
         { id: "sessions", label: t.nav.sessions, icon: "history" },
         { id: "analytics", label: t.nav.analytics, icon: "chart" },
         { id: "squad", label: t.nav.squad, icon: "users" },
+        { id: "map", label: t.nav.map, icon: "map" },
       ],
     },
     {
@@ -272,6 +273,11 @@
       <Sessions {notify} />
     {:else if page === "squad"}
       <Squad {config} {save} {notify} go={(p) => go(p)} />
+    {:else if page === "map"}
+      <!-- loaded on demand: the region outlines stay out of the start-up bundle -->
+      {#await import("./MapPage.svelte") then m}
+        <m.default {snapshot} {config} {save} {notify} />
+      {/await}
     {:else if page === "analytics"}
       <!-- loaded on demand: Chart.js stays out of the start-up bundle -->
       {#await import("./Analytics.svelte")}

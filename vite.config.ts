@@ -3,7 +3,7 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { resolve } from "node:path";
 
-// Pages: main UI, overlay, pop-up, crosshair and move layer. No remote content.
+// Pages: main UI, overlay, pop-up, crosshair, move layer and map. No remote content.
 export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
@@ -18,6 +18,7 @@ export default defineConfig({
         crosshair: resolve(import.meta.dirname, "crosshair.html"),
         popup: resolve(import.meta.dirname, "popup.html"),
         move: resolve(import.meta.dirname, "move.html"),
+        map: resolve(import.meta.dirname, "map.html"),
       },
     },
   },

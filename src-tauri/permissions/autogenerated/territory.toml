@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-territory"
+description = "Enables the territory command without any pre-configured scope."
+commands.allow = ["territory"]
+
+[[permission]]
+identifier = "deny-territory"
+description = "Denies the territory command without any pre-configured scope."
+commands.deny = ["territory"]

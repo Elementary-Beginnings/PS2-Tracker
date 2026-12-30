@@ -1672,6 +1672,56 @@ pub async fn sync_delete_account(st: S<'_>) -> R<SyncStatus> {
     worker.delete_account(now()).await
 }
 
+/// Territory control of one server for the map.
+#[derive(Serialize, Clone)]
+pub struct Territory {
+    pub world_id: u32,
+    /// When Census answered (unix seconds).
+    pub fetched_at: i64,
+    pub zones: ps2_tracker_core::territory::Owners,
+}
+
+/// Who holds which region. The main window and the map window share one
+/// answer per server for [`TERRITORY_TTL`]; the windows ask only while they
+/// show the map.
+#[tauri::command]
+pub async fn territory(st: S<'_>, world_id: u32) -> R<Territory> {
+    use tokio::sync::Mutex;
+    const TERRITORY_TTL: i64 = 25;
+    static CACHE: Mutex<Vec<Territory>> = Mutex::const_new(Vec::new());
+    if !ps2_tracker_core::territory::WORLDS.contains(&world_id) {
+        return Err(format!("unknown server: {world_id}"));
+    }
+    // held during the request: a second window waits for the same answer
+    let mut cache = CACHE.lock().await;
+    if let Some(t) = cache.iter().find(|t| t.world_id == world_id)
+        && (0..TERRITORY_TTL).contains(&(now() - t.fetched_at))
+    {
+        return Ok(t.clone());
+    }
+    let zones = st
+        .census()
+        .interactive()
+        .territory(world_id)
+        .await
+        .map_err(e)?;
+    let t = Territory {
+        world_id,
+        fetched_at: now(),
+        zones,
+    };
+    cache.retain(|x| x.world_id != world_id);
+    cache.push(t.clone());
+    Ok(t)
+}
+
+/// Opens the map in its own window, or brings it to the front. Async: creating
+/// a window inside a synchronous command blocks on Windows.
+#[tauri::command]
+pub async fn open_map_window(app: AppHandle) -> R<()> {
+    crate::map_window::open(&app, true).map_err(e)
+}
+
 /// Picture of a weapon for the kill symbol as data URL (`None`: no picture,
 /// switched off, or Census not reachable – the UI keeps its own symbol).
 /// Each weapon is looked up once per run (results, also failures, are kept
@@ -1847,6 +1897,7 @@ mod capability_tests {
             include_str!("../capabilities/popup.json"),
             include_str!("../capabilities/crosshair.json"),
             include_str!("../capabilities/movelayer.json"),
+            include_str!("../capabilities/map.json"),
         ]
         .concat();
         let start = main_rs.find("generate_handler![").expect("handler list");

@@ -25,6 +25,7 @@ Session stats, overlay, crosshair and voice packs for **PlanetSide 2** on Linux
 - [Crosshair](Crosshair) – pixel-exact crosshair window and hit feedback
 - [Voice Packs](Voice-Packs) – sounds, Recursion packs, conditions
   ([format reference](Voice-Pack-Format))
+- [Map](Map) – who holds which base, in its own window for a second monitor
 - [Squad and Outfit Tracking](Squad-and-Outfit-Tracking) – friends and outfit
   members, “Squad top 3”
 - [Discord Rich Presence](Discord-Rich-Presence) – session in your Discord

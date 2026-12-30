@@ -37,11 +37,14 @@ import type { GameStatus, WindowEntry, PackBackground,
   VoiceOverview,
   VoicePack,
 } from "./types";
+import type { Territory } from "./map/map";
 
 /** Is the page running in Tauri (otherwise: OBS browser source or browser preview)? */
 export const inTauri = (): boolean => "__TAURI_INTERNALS__" in window;
 
 export const api = {
+  territory: (worldId: number) => invoke<Territory>("territory", { worldId }),
+  openMapWindow: () => invoke<void>("open_map_window"),
   getConfig: () => invoke<Config>("get_config"),
   saveConfig: (config: Config) => invoke<void>("save_config", { config }),
   lookupCharacter: (name: string) => invoke<CharacterInfo>("lookup_character", { name }),

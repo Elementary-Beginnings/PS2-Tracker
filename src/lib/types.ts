@@ -152,6 +152,8 @@ export interface Config {
     debug_console: boolean;
     /** Kill symbol: picture of the weapon (Census), else the own symbol. */
     weapon_images?: boolean;
+    /** Open the map window when the app starts. */
+    map_at_start?: boolean;
     accent: "faction" | "neutral" | "custom";
     accent_custom: string;
     setup_done: boolean;

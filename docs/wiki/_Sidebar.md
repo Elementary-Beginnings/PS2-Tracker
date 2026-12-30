@@ -14,6 +14,7 @@
 - [Voice Packs](Voice-Packs)
 - [Voice Pack Format](Voice-Pack-Format)
 - [Squad and Outfit Tracking](Squad-and-Outfit-Tracking)
+- [Map](Map)
 - [Discord Rich Presence](Discord-Rich-Presence)
 - [Online Sync](Online-Sync)
 - [Auto-Update](Auto-Update)

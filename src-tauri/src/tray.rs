@@ -131,6 +131,7 @@ pub fn is_gnome(desktop: &str) -> bool {
 
 fn build(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Open main window", true, None::<&str>)?;
+    let map = MenuItem::with_id(app, "map", "Open map window", true, None::<&str>)?;
     let overlay = MenuItem::with_id(app, "overlay", "Toggle overlay", true, None::<&str>)?;
     let edit = MenuItem::with_id(app, "edit", "Move overlay (move mode)", true, None::<&str>)?;
     let finish = MenuItem::with_id(app, "finish", "Finish move mode", true, None::<&str>)?;
@@ -158,7 +159,7 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &show, &sep, &overlay, &edit, &finish, &xh, &next, &theme, &sep2, &quit,
+            &show, &map, &sep, &overlay, &edit, &finish, &xh, &next, &theme, &sep2, &quit,
         ],
     )?;
     let mut b = TrayIconBuilder::with_id("main")
@@ -166,6 +167,11 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, ev| match ev.id().as_ref() {
             "show" => hotkeys::run(app, Action::ShowMain, "tray"),
+            "map" => {
+                if let Err(e) = crate::map_window::open(app, true) {
+                    tracing::warn!(error = %e, "map window not opened");
+                }
+            }
             "overlay" => hotkeys::run(app, Action::ToggleOverlay, "tray"),
             "edit" => hotkeys::run(app, Action::ToggleEdit, "tray"),
             // saves; does nothing outside the move mode
