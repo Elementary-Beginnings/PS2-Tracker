@@ -154,6 +154,7 @@ export interface Config {
     weapon_images?: boolean;
     /** Open the map window when the app starts. */
     map_at_start?: boolean;
+    map_read_screen?: boolean;
     accent: "faction" | "neutral" | "custom";
     accent_custom: string;
     setup_done: boolean;

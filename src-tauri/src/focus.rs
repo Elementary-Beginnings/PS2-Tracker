@@ -324,6 +324,30 @@ impl X {
     }
 }
 
+/// Id of the game window on the X server.
+#[cfg(target_os = "linux")]
+pub fn game_window(m: &GameMatch) -> Option<u32> {
+    let x = X::connect().ok()?;
+    x.list()
+        .into_iter()
+        .find(|a| m.is_game(a))
+        .map(|a| a.window)
+}
+
+/// Windows: place and size of the game window while it is in the foreground
+/// (else other windows may lie on top of it).
+#[cfg(windows)]
+pub fn game_window(m: &GameMatch) -> Option<(i32, i32, u16, u16)> {
+    let w = active_win_pos_rs::get_active_window().ok()?;
+    let a = X.query()?;
+    if !m.is_game(&a) {
+        return None;
+    }
+    let p = w.position;
+    let size = |v: f64| (v.max(0.0) as u32).try_into().ok();
+    Some((p.x as i32, p.y as i32, size(p.width)?, size(p.height)?))
+}
+
 /// Centre of the game window in physical pixels (root coordinates), to open
 /// the move layer on the game's monitor. `None` if the game is not found.
 #[cfg(target_os = "linux")]

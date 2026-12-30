@@ -1683,6 +1683,10 @@ pub struct Territory {
     pub events: Vec<ps2_tracker_core::facility::FacilityUpdate>,
     /// Captures arrive at once (event `facility-control`).
     pub live: bool,
+    /// Capture timers read from the in-game map.
+    pub captures: Vec<ps2_tracker_core::map_screen::Capture>,
+    /// What the reader of the in-game map is doing.
+    pub reader: crate::map_reader::Status,
 }
 
 /// Who holds which region. The main window and the map window share one
@@ -1727,6 +1731,8 @@ pub async fn territory(app: AppHandle, st: S<'_>, world_id: u32) -> R<Territory>
         zones,
         events: Vec::new(),
         live: false,
+        captures: Vec::new(),
+        reader: crate::map_reader::Status::Off,
     }))
 }
 

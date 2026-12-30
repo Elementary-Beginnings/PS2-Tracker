@@ -32,6 +32,26 @@ export interface Territory {
   events: FacilityUpdate[];
   /** Captures arrive at once, not only with the next answer of Census. */
   live: boolean;
+  captures: Capture[];
+  reader: ReaderState;
+}
+/** A capture under way, read from the in-game map. */
+export interface Capture {
+  zone: number;
+  region: number;
+  /** Unix time of the end, null if the digits could not be read. */
+  ends: number | null;
+  /** The faction the time runs for. */
+  leader: number | null;
+  /** When it was last seen on the in-game map. */
+  seen: number;
+}
+export type ReaderState = "off" | "no_game" | "no_picture" | "waiting" | "reading";
+/** Event `map-timers`. */
+export interface TimerUpdate {
+  world_id: number;
+  captures: Capture[];
+  reader: ReaderState;
 }
 /** A base that changed hands, or was held (`from` equals `to`). */
 export interface Change {
@@ -170,6 +190,16 @@ export function changes(prev: Territory | null, next: Territory, data: MapData):
     }
   }
   return out;
+}
+
+/** "2:05"; at the end "0:00" until the decision is reported. */
+export function countdown(ends: number, now: number): string {
+  const s = Math.max(0, Math.ceil(ends - now));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+/** Running captures of a continent, the next decision first. */
+export function running(captures: Capture[], zone: number): Capture[] {
+  return captures.filter((c) => c.zone === zone).sort((a, b) => (a.ends ?? Infinity) - (b.ends ?? Infinity) || a.region - b.region);
 }
 
 export const held = (c: Change): boolean => c.from === c.to;

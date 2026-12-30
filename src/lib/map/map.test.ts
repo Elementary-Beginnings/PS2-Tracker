@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import raw from "./regions.json";
-import { CONTINENTS, HALF, KEEP_SECS, addChanges, attackers, bounds, changes, contested, continentOf, drawn, gridOf, isFront, kind, neighbours, share, withUpdate, WARPGATE, type Change, type MapData, type Territory } from "./map";
+import { CONTINENTS, HALF, KEEP_SECS, addChanges, attackers, bounds, changes, contested, continentOf, countdown, drawn, gridOf, isFront, kind, neighbours, running, share, withUpdate, WARPGATE, type Capture, type Change, type MapData, type Territory } from "./map";
 
 const data = raw as unknown as MapData;
 const indar = data[2]!;
 const all = (zone: number, f: number) => Object.fromEntries(data[zone]!.regions.map((r) => [r.id, f]));
-const terr = (zones: Territory["zones"], world_id = 10, fetched_at = 100): Territory => ({ world_id, fetched_at, zones, events: [], live: false });
+const terr = (zones: Territory["zones"], world_id = 10, fetched_at = 100): Territory => ({ world_id, fetched_at, zones, events: [], live: false, captures: [], reader: "off" });
 
 describe("map data", () => {
   it("has every continent with three warpgates and valid links", () => {
@@ -142,5 +142,17 @@ describe("map model", () => {
       expect(hot([cap(next!.id, 1000)], 1100, all(2, 1))).toEqual([]);
       expect(contested(indar, 2, undefined, [cap(next!.id, 1000)], 1100)).toEqual([]);
     });
+  });
+});
+
+describe("captures under way", () => {
+  const c = (region: number, ends: number | null, zone = 6): Capture => ({ zone, region, ends, leader: 1, seen: 0 });
+  it("lists the next decision first and unread timers last", () => {
+    expect(running([c(1, null), c(2, 90), c(3, 40), c(4, 10, 2)], 6).map((x) => x.region)).toEqual([3, 2, 1]);
+  });
+  it("counts down to zero", () => {
+    expect(countdown(225, 100)).toBe("2:05");
+    expect(countdown(100.4, 100)).toBe("0:01");
+    expect(countdown(90, 100)).toBe("0:00");
   });
 });
