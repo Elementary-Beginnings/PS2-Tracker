@@ -212,12 +212,11 @@ export interface Contested {
   via: Region | null;
 }
 /**
- * Nobody publishes where a capture is under way. Measured on 8,111 decisions
- * (Wainwright and Osprey, 30 December 2026): a base at the front that was
- * defended in the last ten minutes, or next to a base the enemy took in that
- * time, was decided within the next ten minutes in 55 % of the cases (28 %
- * captured); any other base at the front in 9 % (5 %). The faction that took
- * the linked base was the one that captured in 83 %.
+ * Nobody publishes where a capture is under way. This function, measured on
+ * 8,111 decisions (Wainwright and Osprey, 29 and 30 December 2026): a base it
+ * names was decided within the next ten minutes in 56 % of the cases (26 %
+ * captured), any other base at the front in 7 % (3 %). When it was captured,
+ * the first of `attackers` was right in 85 %.
  */
 export const CONTESTED_SECS = 600;
 

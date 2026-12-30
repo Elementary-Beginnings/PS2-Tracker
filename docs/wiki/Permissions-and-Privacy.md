@@ -97,7 +97,8 @@ asks Census every 30 seconds who holds the bases of the chosen server (`map` wit
 the server and continent IDs). No character is part of the request. A second
 connection to the event stream (`src-tauri/src/map_live.rs`) receives the
 captured and defended bases of all servers (`FacilityControl`, no characters);
-it ends two minutes after the last map was closed. The tag of the outfit that
+it ends two minutes after the last map was closed. Once per connection and
+server Census is asked for the last hour of them (`world_event`). The tag of the outfit that
 captured a base comes from Census (`outfit`), once per outfit.
 
 **Name lookup through Census** (`src-tauri/src/engine.rs`, `resolve`,

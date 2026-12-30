@@ -7,7 +7,9 @@ after [SemVer](https://semver.org/).
 
 ### Added
 
-- **Map:** captures appear at once instead of up to 30 seconds later, with the tag of the outfit. Bases that were just defended are listed and marked too, and the list already covers the time since the map was first opened.
+- **Map:** captures appear at once instead of up to 30 seconds later, with the tag of the outfit. Bases that were just defended are listed and marked too, and the list covers the last hour from the start.
+- **Map:** bases that are probably contested are striped in the colour of the likely attacker and listed. This is an estimate, not a report of the game: bases at the front that were defended in the last ten minutes, or next to a base the enemy took in that time. 56 % of them are decided within ten minutes, of other bases at the front 7 %. *Contested* switches it off.
+- **Map:** the details of a base say which factions can attack it.
 
 ### Fixed
 

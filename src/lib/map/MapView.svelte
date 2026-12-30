@@ -852,6 +852,8 @@
   .cap {
     display: grid;
     min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .foot {
     margin-top: auto;
