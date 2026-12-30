@@ -67,8 +67,9 @@ capture or defence reported by Census ends them at once.
   Windows: windowed or borderless, with the game in the foreground.
 
 Checked with five pictures of one player (four parts of a screen, one full screen
-of 5120 × 1440): 36 of 37 timers found, none invented, no wrong time. The digits
-were learned from the same pictures, so other screens can do worse; at 1080p the
+of 5120 × 1440): 36 of 37 timers found, none invented. 31 of them had a readable
+time; one was 20 seconds off because a line of the map crosses the digit. The
+digits were learned from the same pictures, so other screens can do worse; at 1080p the
 last digit is sometimes misread. Several pictures in a row even that out.
 
 What the app reads and what happens to the pictures:
