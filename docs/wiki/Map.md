@@ -83,10 +83,12 @@ time; one was 20 seconds off because a line of the map crosses the digit. The
 digits were learned from the same pictures, so other screens can do worse; at 1080p the
 last digit is sometimes misread. Several pictures in a row even that out.
 
-The lines around the minimap were checked with one picture (5120 × 1440, also
-scaled to 1080 and 2160 rows): base, time and direction right. Below 1080 rows
-the name is too small to be read. In front of a bright background the white text
-can be unreadable; then nothing is taken over.
+The lines around the minimap were checked with two pictures (5120 × 1440, also
+scaled to 1080 and 2160 rows): base, time and direction right. In front of
+something bright the bar can be unreadable, then it stays open for whom the time
+runs; if the text is unreadable too, nothing is taken over until the next
+picture two seconds later. The log says which part was read (*lines around the
+minimap*).
 
 What the app reads and what happens to the pictures:
 [Permissions and Privacy](Permissions-and-Privacy). BattlEye says that it

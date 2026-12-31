@@ -41,6 +41,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.9.1" date="2026-12-31">
+      <description>
+        <p>Map: the timer of the base you are at is read more reliably.</p>
+      </description>
+    </release>
     <release version="1.9.0" date="2026-12-31">
       <description>
         <p>Map: the capture timer of the base you are at is read while you play, without opening the in-game map.</p>

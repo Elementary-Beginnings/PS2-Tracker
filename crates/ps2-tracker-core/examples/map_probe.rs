@@ -45,8 +45,10 @@ fn main() {
                 .collect(),
         };
         for zone in zones.keys() {
-            if let Some(r) = hud::read(&low, f.h, *zone, &zones) {
-                println!("beside the minimap, continent {zone}: {r:?}");
+            let l = hud::lines(&low, f.h, *zone);
+            if l.region.is_some() || l.secs.is_some() || l.bar.is_some() {
+                println!("beside the minimap, continent {zone}: {l:?}");
+                println!("  taken over: {:?}", l.reading(*zone, &zones));
             }
         }
         println!("minimap read in {:?}", start.elapsed());

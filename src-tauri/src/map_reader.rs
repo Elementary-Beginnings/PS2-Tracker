@@ -113,7 +113,11 @@ struct Search {
     before: Option<Fit>,
     all: Option<Instant>,
     error: String,
+    hud: Seen,
 }
+
+/// What was read around the minimap last: base, time, bar, taken over.
+type Seen = (Option<u32>, bool, Option<hud::Bar>, bool);
 
 pub fn spawn(app: &AppHandle) {
     let app = app.clone();
@@ -185,19 +189,31 @@ fn picture(
     zone: Option<u32>,
     search: &mut Search,
 ) -> Result<Found, String> {
+    let hud_seen = &mut search.hud;
     let Some(mut source) = Source::open(game)? else {
         return Ok(None);
     };
     let grid = source.grid()?;
     // the base the player is at, while the in-game map is closed
-    let own_base = |source: &Source| -> Result<Found, String> {
+    let mut own_base = |source: &Source| -> Result<Found, String> {
         let Some(zone) = zone else {
             return Ok(Some(None));
         };
         let (low, height) = source.low()?;
-        Ok(Some(
-            hud::read(&low, height, zone, owners).map(|r| (zone, vec![r])),
-        ))
+        let lines = hud::lines(&low, height, zone);
+        let reading = lines.reading(zone, owners);
+        // for bug reports: which part could not be read
+        let seen = (
+            lines.region,
+            lines.secs.is_some(),
+            lines.bar,
+            reading.is_some(),
+        );
+        if seen != *hud_seen {
+            *hud_seen = seen;
+            tracing::info!(?lines, taken = seen.3, "lines around the minimap");
+        }
+        Ok(Some(reading.map(|r| (zone, vec![r]))))
     };
     if grid.coloured() < MIN_COLOURED {
         return own_base(&source);
@@ -220,7 +236,7 @@ fn picture(
     };
     let frame = source.frame()?;
     let Some(fit) = map_screen::locate(&frame, &one(found.zone), Some(found)) else {
-        return Ok(Some(None));
+        return own_base(&source);
     };
     let Some(held) = owners.get(&fit.zone) else {
         return Ok(Some(None));
@@ -230,5 +246,9 @@ fn picture(
     let lost = readings.iter().all(|r| r.state == Timer::Hidden);
     search.before = (!lost).then_some(fit);
     search.error.clear();
+    if lost {
+        // colours of the landscape can look like the map
+        return own_base(&source);
+    }
     Ok(Some(Some((fit.zone, readings))))
 }
