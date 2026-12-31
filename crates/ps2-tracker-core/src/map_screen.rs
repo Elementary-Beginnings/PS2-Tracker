@@ -217,7 +217,8 @@ static CONTINENTS: LazyLock<Vec<Continent>> = LazyLock::new(|| {
                 .filter(|r| r.t != 0 && r.t != WARPGATE)
                 .map(|r| {
                     let kind = match r.t {
-                        2 => " Amp Station",
+                        // 16: Jord on Esamir
+                        2 | 16 => " Amp Station",
                         3 => " Bio Lab",
                         4 => " Tech Plant",
                         _ => return (r.id, vec![crate::hud::letters(&r.n)]),

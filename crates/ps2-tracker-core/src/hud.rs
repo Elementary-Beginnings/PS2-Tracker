@@ -17,11 +17,27 @@ pub fn part(w: usize, h: usize) -> (usize, usize) {
     (((340.0 * s) as usize).min(w), ((660.0 * s) as usize).min(h))
 }
 
-/// The base the player is at and its capture. `f`: the `part` of a picture
-/// `full_h` pixels high. `None`: the lines are not there or not readable.
+/// What could be read of the lines around the minimap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lines {
+    /// The base the player is at.
+    pub region: Option<u32>,
+    pub secs: Option<u16>,
+    pub bar: Option<Bar>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bar {
+    pub holder: u8,
+    /// `None`: its part of the bar is too small.
+    pub attacker: Option<u8>,
+    /// The holder is taking the base back.
+    pub back: bool,
+}
+
+/// `f`: the `part` of a picture `full_h` pixels high.
 #[must_use]
-pub fn read(f: &Frame, full_h: usize, zone: u32, zones: &Zones) -> Option<Reading> {
-    let owners = zones.get(&zone)?;
+pub fn lines(f: &Frame, full_h: usize, zone: u32) -> Lines {
     let s = full_h as f32 / 1440.0;
     let mut sizes = vec![s];
     for more in [1.0, 0.8 * s, 1.2 * s] {
@@ -29,24 +45,46 @@ pub fn read(f: &Frame, full_h: usize, zone: u32, zones: &Zones) -> Option<Readin
             sizes.push(more);
         }
     }
-    sizes.into_iter().find_map(|s| {
-        let region = name(f, s, zone)?;
-        let (secs, fit) = time(f, s)?;
-        let (holder, attacker, back) = bar(f, s)?;
-        // what the bar says must agree with Census and the lattice
-        if owners.get(&region) != Some(&holder) || !allowed(zone, owners, region, attacker) {
-            return None;
-        }
+    sizes
+        .into_iter()
+        .map(|s| Lines {
+            region: name(f, s, zone),
+            secs: time(f, s),
+            bar: bar(f, s),
+        })
+        .max_by_key(|l| {
+            u8::from(l.region.is_some()) + u8::from(l.secs.is_some()) + u8::from(l.bar.is_some())
+        })
+        .unwrap_or_default()
+}
+
+impl Lines {
+    /// The capture, if base and time were read and the bar agrees with Census
+    /// and the lattice. In front of something bright the bar cannot be read;
+    /// then it is open for whom the time runs.
+    #[must_use]
+    pub fn reading(&self, zone: u32, zones: &Zones) -> Option<Reading> {
+        let owners = zones.get(&zone)?;
+        let (region, secs) = (self.region?, self.secs?);
+        let held = *owners.get(&region)?;
+        let fits = |by: u8| by != held && allowed(zone, owners, region, by);
+        let leader = match self.bar {
+            Some(b) if b.holder != held || b.attacker.is_some_and(|by| !fits(by)) => return None,
+            Some(b) if b.back => Some(held),
+            Some(b) => b.attacker,
+            None if (1..=3).any(fits) => None,
+            None => return None,
+        };
         Some(Reading {
             region,
             state: Timer::Running {
                 secs: Some(secs),
-                leader: Some(if back { holder } else { attacker }),
+                leader,
             },
             ring: 1.0,
-            text: fit,
+            text: 1.0,
         })
-    })
+    }
 }
 
 const NX: usize = 8;
@@ -109,14 +147,31 @@ impl Field {
                     let mut rows = (0..self.h).filter(|y| (a..x).any(|x| self.at(x, *y) > 0.4));
                     if let Some(top) = rows.next() {
                         let end = rows.next_back().unwrap_or(top) + 1;
-                        all.push(self.glyph(a, x, top, end));
+                        if (0.72..1.35).contains(&((end - top) as f32 / high)) {
+                            self.split(a, x, top, end, &mut all);
+                        }
                     }
                 }
                 _ => {}
             }
         }
-        all.retain(|g| (0.72..1.35).contains(&(g.high / high)));
         all
+    }
+    /// Letters that touch (T and A) are cut where the least ink is.
+    fn split(&self, x0: usize, x1: usize, y0: usize, y1: usize, all: &mut Vec<Glyph>) {
+        let (wide, high) = ((x1 - x0) as f32, (y1 - y0) as f32);
+        // far wider: no text
+        if wide <= 1.05 * high || wide > 6.0 * high {
+            all.push(self.glyph(x0, x1, y0, y1));
+            return;
+        }
+        let ink = |x: usize| (y0..y1).map(|y| self.at(x, y)).sum::<f32>();
+        // not at the edge: no letter but I is narrower than half its height
+        let edge = ((0.45 * high) as usize).max(1);
+        let cut = (x0 + edge..x1 - edge).min_by(|a, b| ink(*a).total_cmp(&ink(*b)));
+        let cut = cut.unwrap_or((x0 + x1) / 2);
+        self.split(x0, cut, y0, y1, all);
+        self.split(cut, x1, y0, y1, all);
     }
     /// The letter in `NX` × `NY` cells, mean 0, length 1.
     fn glyph(&self, x0: usize, x1: usize, y0: usize, y1: usize) -> Glyph {
@@ -170,11 +225,11 @@ impl Glyph {
     }
 }
 
-const LIMITS: [f32; 3] = [0.35, 0.5, 0.65];
+const LIMITS: [f32; 5] = [0.35, 0.5, 0.65, 0.75, 0.85];
 
 /// The base whose name is written at the bottom of the minimap.
 fn name(f: &Frame, s: f32, zone: u32) -> Option<u32> {
-    let field = Field::of(f, s, [51.0, 330.0], [63.0, 40.0])?;
+    let field = Field::of(f, s, [42.0, 330.0], [63.0, 40.0])?;
     LIMITS
         .iter()
         .filter_map(|l| {
@@ -184,7 +239,11 @@ fn name(f: &Frame, s: f32, zone: u32) -> Option<u32> {
             }
             let (mut best, mut next) = ((0.0, 0), 0.0f32);
             for (region, names) in base_names(zone) {
-                let v = names.iter().map(|n| alike(&g, n)).fold(0.0, f32::max);
+                // the sign of the faction before the name can look like a letter
+                let v = names
+                    .iter()
+                    .map(|n| alike(&g, n).max(alike(&g[1..], n)))
+                    .fold(0.0, f32::max);
                 if v > best.0 {
                     next = best.0;
                     best = (v, *region);
@@ -192,13 +251,17 @@ fn name(f: &Frame, s: f32, zone: u32) -> Option<u32> {
                     next = next.max(v);
                 }
             }
-            (best.0 >= NAME && best.0 - next >= CLEAR).then_some(best)
+            let ahead = best.0 - next;
+            (best.0 >= NAME && ahead >= CLEAR || best.0 >= FAIR && ahead >= 2.0 * CLEAR)
+                .then_some(best)
         })
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|b| b.1)
 }
 const NAME: f32 = 0.62;
 const CLEAR: f32 = 0.1;
+/// Small text, but no other name comes near.
+const FAIR: f32 = 0.5;
 
 /// Mean match of the letters with a name; letters may be missing or too many.
 fn alike(g: &[Glyph], name: &[usize]) -> f32 {
@@ -218,14 +281,15 @@ fn alike(g: &[Glyph], name: &[usize]) -> f32 {
     row[name.len()] / g.len().max(name.len()) as f32
 }
 
-/// Time left in seconds and how well the digits match.
-fn time(f: &Frame, s: f32) -> Option<(u16, f32)> {
+/// Time left in seconds.
+fn time(f: &Frame, s: f32) -> Option<u16> {
     let field = Field::of(f, s, [225.0, 320.0], [597.0, 562.0])?;
     LIMITS
         .iter()
         .filter_map(|l| {
             let g = field.glyphs(*l, 13.0 * s);
-            let [a, b, c, d] = g.as_slice() else {
+            // a shield can stand in front of the time
+            let [.., a, b, c, d] = g.as_slice() else {
                 return None;
             };
             // the colon
@@ -247,18 +311,27 @@ fn time(f: &Frame, s: f32) -> Option<(u16, f32)> {
                 .then_some(((n[0] * 10 + n[1]) * 60 + n[2] * 10 + n[3], sum))
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|t| t.0)
 }
 const DIGIT: f32 = 0.4;
 const DIGITS: f32 = 0.6;
 
-/// Holder, attacker and whether the holder is taking the base back.
-fn bar(f: &Frame, s: f32) -> Option<(u8, u8, bool)> {
-    let (x0, x1) = ((59.0 * s) as usize, ((261.0 * s) as usize).min(f.w));
-    let mid = f.h.checked_sub((619.0 * s).round() as usize)?;
+fn bar(f: &Frame, s: f32) -> Option<Bar> {
+    let at = |v: f32| (v * s).round() as usize;
+    let mid = f.h.checked_sub(at(618.5))?;
+    let reach = at(5.0);
+    if mid < reach || mid + reach >= f.h || at(275.0) >= f.w {
+        return None;
+    }
     let px = |x: usize, y: usize| {
         let at = 3 * (y * f.w + x);
         [f.rgb[at], f.rgb[at + 1], f.rgb[at + 2]]
     };
+    let white = |x: usize, y: usize, limit: u8| px(x, y).iter().all(|v| *v > limit);
+    // the white frame: a column that is bright from top to bottom
+    let frame = |x: &usize| (mid - reach..=mid + reach).all(|y| white(*x, y, 95));
+    let x0 = (at(36.0)..at(72.0)).rfind(frame)? + 2;
+    let x1 = (at(240.0)..at(275.0)).find(frame)?.checked_sub(1)?;
     let mean = |from: usize, to: usize| {
         let mut sum = [0.0f32; 3];
         for x in from..to {
@@ -269,20 +342,22 @@ fn bar(f: &Frame, s: f32) -> Option<(u8, u8, bool)> {
         glow_of(sum.map(|v| v / (to - from).max(1) as f32))
     };
     // the arrow: white, its tip in the middle row
-    let first = |y: usize| (x0..x1).find(|x| px(*x, y).iter().all(|v| *v > 150));
-    let reach = (5.0 * s).round() as usize;
+    let first = |y: usize| (x0..x1).find(|x| white(*x, y, 150));
     let tip = first(mid)?;
-    let (up, down) = (first(mid.checked_sub(reach)?)?, first(mid + reach)?);
+    let (up, down) = (first(mid - reach)?, first(mid + reach)?);
     let ends = (up + down) as f32 / 2.0;
     if up.abs_diff(down) > reach || (ends - tip as f32).abs() < 1.2 * s {
         return None;
     }
-    let edge = (4.0 * s) as usize;
-    let left = tip.min(up).checked_sub(edge).filter(|x| *x > x0 + edge);
-    let right = tip.max(up) + 4 * edge;
+    let left = tip.min(up).checked_sub(at(2.0)).filter(|x| *x > x0 + 2);
+    let right = (tip.max(up)..x1).find(|x| !white(*x, mid, 110))? + at(3.0);
     let holder = mean(x0, left?)?;
-    let attacker = mean(right.min(x1 - edge), x1)?;
-    (holder != attacker).then_some((holder, attacker, tip as f32 > ends))
+    let attacker = (right + 2 <= x1).then(|| mean(right, x1)).flatten();
+    (attacker != Some(holder)).then_some(Bar {
+        holder,
+        attacker,
+        back: tip as f32 > ends,
+    })
 }
 
 /// Indexes in `GLYPHS` of the letters and digits of a name.
@@ -384,6 +459,46 @@ mod tests {
         assert!(alike(&g, &letters("The Ascent")) < NAME - CLEAR);
     }
 
+    /// Parts of two screenshots (5120 × 1440), everything but the lines black.
+    #[test]
+    fn reads_the_lines_of_real_pictures() {
+        let crown = include_bytes!("../tests/fixtures/hud/crown.png").as_slice();
+        let jord = include_bytes!("../tests/fixtures/hud/jord.png").as_slice();
+        // The Crown: VS attacks TR; Jord Amp Station: TR takes it back from VS
+        for (png, zone, region, secs, leader) in [(crown, 2, 2306, 522, 1), (jord, 8, 18253, 50, 3)]
+        {
+            let mut r = png::Decoder::new(std::io::Cursor::new(png))
+                .read_info()
+                .unwrap();
+            let mut rgb = vec![0; r.output_buffer_size().unwrap()];
+            let i = r.next_frame(&mut rgb).unwrap();
+            let f = Frame {
+                w: i.width as usize,
+                h: i.height as usize,
+                rgb,
+            };
+            let all = lines(&f, 1438, zone);
+            assert_eq!((all.region, all.secs), (Some(region), Some(secs)));
+            let taken = |lines: Lines, held: u8| {
+                // every other base belongs to VS
+                let mut own: std::collections::BTreeMap<u32, u8> =
+                    base_names(zone).iter().map(|(r, _)| (*r, 1)).collect();
+                own.insert(region, held);
+                lines.reading(zone, &[(zone, own)].into())
+            };
+            let state = |leader| Timer::Running {
+                secs: Some(secs),
+                leader,
+            };
+            assert_eq!(taken(all, 3).unwrap().state, state(Some(leader)));
+            // Census has another holder: not that base or not up to date
+            assert!(taken(all, 2).is_none());
+            // the bar in front of something bright
+            let no_bar = Lines { bar: None, ..all };
+            assert_eq!(taken(no_bar, 3).unwrap().state, state(None));
+        }
+    }
+
     #[test]
     fn a_picture_without_the_lines_gives_nothing() {
         let (w, h) = part(2560, 1440);
@@ -394,7 +509,11 @@ mod tests {
                 .flat_map(|i| [if i % 7 < 3 { 255u8 } else { 20 }; 3])
                 .collect(),
         ] {
-            assert!(read(&Frame { w, h, rgb }, 1440, 2, &zones).is_none());
+            assert!(
+                lines(&Frame { w, h, rgb }, 1440, 2)
+                    .reading(2, &zones)
+                    .is_none()
+            );
         }
     }
 }

@@ -5,6 +5,12 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.9.1] – 2026-12-31
+
+### Fixed
+
+- **Map:** the timer of the base you are at was missing when the holder was taking the base back, when touching letters made the name unreadable, and at Jord Amp Station. A bright background hides less.
+
 ## [1.9.0] – 2026-12-31
 
 ### Added
