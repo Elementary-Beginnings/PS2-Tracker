@@ -5,6 +5,16 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.9.0] – 2026-12-31
+
+### Added
+
+- **Map:** the timer of the base you are at is read while you play, without opening the in-game map: from the name, the time and the capture bar around the minimap. The option is now called *Read timers from the game screen*; it stays off until you switch it on.
+
+### Fixed
+
+- **Map:** timers above 5:30 were dropped or misread since 1.8.1. The game does show them when an attacker holds only some of the points.
+
 ## [1.8.1] – 2026-12-31
 
 ### Changed
