@@ -38,7 +38,7 @@ fn main() {
         let found = start.elapsed();
         println!("== {path} {fit:?}");
         let Some(fit) = fit else { continue };
-        for r in read(&f, &fit) {
+        for r in read(&f, &fit, &own) {
             if r.state != Timer::None {
                 println!("{r:?}");
             }

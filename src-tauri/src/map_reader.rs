@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use ps2_tracker_core::map_screen::{self, Capture, Fit, Timers};
+use ps2_tracker_core::map_screen::{self, Capture, Fit, Timer, Timers};
 use ps2_tracker_core::territory::Owners;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -209,7 +209,13 @@ fn picture(
     let Some(fit) = map_screen::locate(&frame, &one(found.zone), Some(found)) else {
         return Ok(Some(None));
     };
-    search.before = Some(fit);
+    let Some(held) = owners.get(&fit.zone) else {
+        return Ok(Some(None));
+    };
+    let readings = map_screen::read(&frame, &fit, held);
+    // nothing recognised: measure place and size again with the next picture
+    let lost = readings.iter().all(|r| r.state == Timer::Hidden);
+    search.before = (!lost).then_some(fit);
     search.error.clear();
-    Ok(Some(Some((fit.zone, map_screen::read(&frame, &fit)))))
+    Ok(Some(Some((fit.zone, readings))))
 }

@@ -41,6 +41,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.8.1" date="2026-12-31">
+      <description>
+        <p>Map: no more captures that do not exist when timers are read from the in-game map; clearer symbols and names.</p>
+      </description>
+    </release>
     <release version="1.8.0" date="2026-12-30">
       <description>
         <p>See CHANGELOG.md for the changes in 1.8.0.</p>

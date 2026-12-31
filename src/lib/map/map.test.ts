@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import raw from "./regions.json";
-import { CONTINENTS, HALF, KEEP_SECS, addChanges, attackers, bounds, changes, contested, continentOf, countdown, drawn, gridOf, isFront, kind, neighbours, running, share, withUpdate, WARPGATE, type Capture, type Change, type MapData, type Territory } from "./map";
+import { CONTINENTS, HALF, KEEP_SECS, addChanges, attackers, bounds, changes, contested, continentOf, countdown, drawn, gridOf, isFront, kind, neighbours, placeLabels, progress, running, share, withUpdate, WARPGATE, type Capture, type Change, type MapData, type Territory } from "./map";
 
 const data = raw as unknown as MapData;
 const indar = data[2]!;
@@ -154,5 +154,20 @@ describe("captures under way", () => {
     expect(countdown(225, 100)).toBe("2:05");
     expect(countdown(100.4, 100)).toBe("0:01");
     expect(countdown(90, 100)).toBe("0:00");
+  });
+});
+
+describe("labels", () => {
+  const l = (id: number, x: number, rank: number, above?: number) => ({ id, x, y: 0, w: 40, h: 12, rank, above });
+  it("keeps the important name, moves or drops the other one", () => {
+    expect([...placeLabels([l(1, 0, 6), l(2, 10, 5)]).keys()]).toEqual([2]);
+    expect(placeLabels([l(1, 0, 6, -30), l(2, 10, 5)]).get(1)).toBe(-30);
+    expect(placeLabels([l(1, 0, 3), l(2, 10, 0)]).size).toBe(2);
+    expect(placeLabels([l(1, 0, 6)], [{ x: 0, y: 5, w: 10, h: 10 }]).size).toBe(0);
+  });
+  it("fills the ring until the end", () => {
+    expect(progress(330, 0)).toBeCloseTo(0.03);
+    expect(progress(165, 0)).toBe(0.5);
+    expect(progress(10, 60)).toBe(1);
   });
 });
