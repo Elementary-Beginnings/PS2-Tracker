@@ -3,6 +3,7 @@
 //! window). Windows: a copy of the screen where the game window lies. Nothing
 //! here touches the game process, and the pictures stay in memory.
 
+use ps2_tracker_core::hud;
 use ps2_tracker_core::map_screen::{Frame, Grid};
 
 use crate::focus::GameMatch;
@@ -139,7 +140,20 @@ mod linux {
         }
 
         pub fn frame(&self) -> Result<Frame, String> {
-            let l = self.layers[self.used];
+            self.copy(self.layers[self.used])
+        }
+
+        /// The part around the minimap and the height of the whole picture.
+        pub fn low(&self) -> Result<(Frame, usize), String> {
+            let mut l = self.layers[self.used];
+            let full = usize::from(l.h);
+            let (w, h) = hud::part(l.w.into(), full);
+            l.y += (full - h) as i16;
+            (l.w, l.h) = (w as u16, h as u16);
+            Ok((self.copy(l)?, full))
+        }
+
+        fn copy(&self, l: Layer) -> Result<Frame, String> {
             let r = self
                 .conn
                 .get_image(ImageFormat::Z_PIXMAP, l.window, l.x, l.y, l.w, l.h, !0)
@@ -208,7 +222,18 @@ impl Source {
     }
 
     pub fn frame(&self) -> Result<Frame, String> {
-        let (x, y, w, h) = self.at;
+        Self::copy(self.at)
+    }
+
+    /// The part around the minimap and the height of the whole picture.
+    pub fn low(&self) -> Result<(Frame, usize), String> {
+        let (x, y, w, full) = self.at;
+        let (w, h) = hud::part(w.into(), full.into());
+        let y = y + i32::from(full) - h as i32;
+        Ok((Self::copy((x, y, w as u16, h as u16))?, full.into()))
+    }
+
+    fn copy((x, y, w, h): (i32, i32, u16, u16)) -> Result<Frame, String> {
         let px = crate::win_console::screen_pixels(x, y, w, h)
             .ok_or("the screen could not be copied")?;
         Ok(Frame {
@@ -228,6 +253,9 @@ impl Source {
         Err("not supported on this platform".into())
     }
     pub fn grid(&mut self) -> Result<Grid, String> {
+        Err("not supported on this platform".into())
+    }
+    pub fn low(&self) -> Result<(Frame, usize), String> {
         Err("not supported on this platform".into())
     }
     pub fn frame(&self) -> Result<Frame, String> {

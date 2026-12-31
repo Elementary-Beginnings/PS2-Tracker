@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use ps2_tracker_core::hud;
 use ps2_tracker_core::map_screen::{Frame, Owners, Timer, locate, read};
 
 fn ppm(path: &str) -> Option<Frame> {
@@ -33,6 +34,22 @@ fn main() {
             println!("== {path}: not a binary PPM");
             continue;
         };
+        let start = Instant::now();
+        // the part around the minimap, as the app reads it with the map closed
+        let (w, h) = hud::part(f.w, f.h);
+        let low = Frame {
+            w,
+            h,
+            rgb: (f.h - h..f.h)
+                .flat_map(|y| f.rgb[3 * y * f.w..3 * (y * f.w + w)].iter().copied())
+                .collect(),
+        };
+        for zone in zones.keys() {
+            if let Some(r) = hud::read(&low, f.h, *zone, &zones) {
+                println!("beside the minimap, continent {zone}: {r:?}");
+            }
+        }
+        println!("minimap read in {:?}", start.elapsed());
         let start = Instant::now();
         let fit = locate(&f, &zones, None);
         let found = start.elapsed();

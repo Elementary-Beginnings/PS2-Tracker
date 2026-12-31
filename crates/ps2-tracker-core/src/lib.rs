@@ -32,6 +32,7 @@ pub mod facility;
 #[cfg(feature = "app")]
 pub mod hitfx;
 #[cfg(feature = "app")]
+pub mod hud;
 pub mod map_screen;
 #[cfg(feature = "app")]
 pub mod nrbf;

@@ -192,7 +192,7 @@ export function changes(prev: Territory | null, next: Territory, data: MapData):
   return out;
 }
 
-/** No timer of the game starts with more. */
+/** With all points held no timer starts with more; with fewer it runs slower. */
 export const LONGEST_SECS = 330;
 /** Share of the ring that belongs to the faction the time runs for. */
 export function progress(ends: number, now: number): number {

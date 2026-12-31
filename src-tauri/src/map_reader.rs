@@ -1,11 +1,14 @@
 //! Reads the capture timers from the in-game map while a window of the app shows
 //! the map and the option is on (off by default). Every two seconds a few rows
 //! of the game window tell whether the in-game map is open; only then the whole
-//! picture is read. Pictures are neither stored nor sent.
+//! picture is read. With the in-game map closed the lines around the minimap
+//! give the capture of the own base (`hud`). Pictures are neither stored nor
+//! sent.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use ps2_tracker_core::hud;
 use ps2_tracker_core::map_screen::{self, Capture, Fit, Timer, Timers};
 use ps2_tracker_core::territory::Owners;
 use serde::Serialize;
@@ -186,8 +189,18 @@ fn picture(
         return Ok(None);
     };
     let grid = source.grid()?;
+    // the base the player is at, while the in-game map is closed
+    let own_base = |source: &Source| -> Result<Found, String> {
+        let Some(zone) = zone else {
+            return Ok(Some(None));
+        };
+        let (low, height) = source.low()?;
+        Ok(Some(
+            hud::read(&low, height, zone, owners).map(|r| (zone, vec![r])),
+        ))
+    };
     if grid.coloured() < MIN_COLOURED {
-        return Ok(Some(None));
+        return own_base(&source);
     }
     let one = |z: u32| -> Owners { owners.get(&z).map(|o| (z, o.clone())).into_iter().collect() };
     let found = search
@@ -203,7 +216,7 @@ fn picture(
             grid.locate(owners)
         });
     let Some(found) = found else {
-        return Ok(Some(None));
+        return own_base(&source);
     };
     let frame = source.frame()?;
     let Some(fit) = map_screen::locate(&frame, &one(found.zone), Some(found)) else {

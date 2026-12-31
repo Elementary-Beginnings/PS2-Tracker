@@ -78,8 +78,12 @@ const DIGIT_X: [f32; 4] = [-10.6, -5.5, 1.7, 6.8];
 const DIGIT_W: f32 = 4.0;
 const DIGIT_H: f32 = 6.0;
 const TEXT_Y: f32 = 11.2;
-/// The game never starts a timer with more time than this.
-const LONGEST: u16 = 330;
+/// With all points of a base held no timer starts with more than this. With
+/// fewer points it runs slower and shows more (The Crown: 8:42), so more
+/// counts if the digits are read with certainty.
+const USUAL: u16 = 330;
+const LONGEST: u16 = 1199;
+const CERTAIN: f32 = 0.8;
 const NX: usize = 5;
 const NY: usize = 7;
 /// Mean brightness of each digit (5 × 7 samples, mean 0, length 1).
@@ -139,6 +143,7 @@ const DIGITS: [[f32; NX * NY]; 10] = [
 #[derive(Deserialize)]
 struct RawRegion {
     id: u32,
+    n: String,
     t: u32,
     p: Option<[f32; 2]>,
     o: Vec<Vec<[f32; 2]>>,
@@ -158,6 +163,8 @@ struct Continent {
     bases: Vec<Base>,
     /// Lattice: pairs of regions.
     links: Vec<[u32; 2]>,
+    /// Names as `hud::letters`, with and without the kind of the base.
+    names: Vec<(u32, Vec<Vec<usize>>)>,
     /// Sample points (0..1 from the top left) and their region, 0 = no land.
     points: Vec<([f32; 2], u32)>,
 }
@@ -204,10 +211,26 @@ static CONTINENTS: LazyLock<Vec<Continent>> = LazyLock::new(|| {
                 .iter()
                 .filter_map(|[a, b]| Some([c.regions.get(*a)?.id, c.regions.get(*b)?.id]))
                 .collect();
+            let names = c
+                .regions
+                .iter()
+                .filter(|r| r.t != 0 && r.t != WARPGATE)
+                .map(|r| {
+                    let kind = match r.t {
+                        2 => " Amp Station",
+                        3 => " Bio Lab",
+                        4 => " Tech Plant",
+                        _ => return (r.id, vec![crate::hud::letters(&r.n)]),
+                    };
+                    let long = crate::hud::letters(&format!("{}{kind}", r.n));
+                    (r.id, vec![crate::hud::letters(&r.n), long])
+                })
+                .collect();
             Continent {
                 zone,
                 bases,
                 links,
+                names,
                 points,
             }
         })
@@ -631,6 +654,22 @@ fn climb(mut g: Fit, score: impl Fn(&Fit) -> f32) -> Fit {
     g
 }
 
+pub(crate) fn base_names(zone: u32) -> &'static [(u32, Vec<Vec<usize>>)] {
+    CONTINENTS
+        .iter()
+        .find(|c| c.zone == zone)
+        .map_or(&[], |c| &c.names)
+}
+
+/// Whether that faction can attack the base. Bases without any enemy link in
+/// Census count too: a few links of the game are missing there.
+pub(crate) fn allowed(zone: u32, owners: &Owners, region: u32, by: u8) -> bool {
+    CONTINENTS.iter().find(|c| c.zone == zone).is_some_and(|c| {
+        let all = attackers(c, owners, region);
+        all.is_empty() || all.contains(&by)
+    })
+}
+
 /// Factions that can attack a base: they hold a linked one.
 fn attackers(c: &Continent, owners: &Owners, region: u32) -> Vec<u8> {
     let own = owners.get(&region);
@@ -788,7 +827,7 @@ const NO_RING: f32 = 0.2;
 const SYMBOL: f32 = 35.0;
 
 /// Faction of the glow around the digits; `None` while it blinks grey.
-fn glow_of([r, g, b]: [f32; 3]) -> Option<u8> {
+pub(crate) fn glow_of([r, g, b]: [f32; 3]) -> Option<u8> {
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
     let span = max - min;
     if span < 0.3 * max {
@@ -874,17 +913,29 @@ struct Text {
 
 /// The best reading "mm:ss".
 fn digits(white: &White, x: f32, y: f32, k: f32, u: f32) -> Text {
+    let t = digits_to(white, [x, y], k, u, LONGEST);
+    if t.secs <= USUAL || t.fit >= CERTAIN {
+        return t;
+    }
+    digits_to(white, [x, y], k, u, USUAL)
+}
+
+fn digits_to(white: &White, [x, y]: [f32; 2], k: f32, u: f32, longest: u16) -> Text {
     let try_at = |tx: f32, ty: f32| {
         let mut sum = 0.0;
         let mut d = [0u16; 4];
         for (i, left) in DIGIT_X.iter().enumerate() {
-            // never more than `LONGEST`
+            let max = [
+                longest / 600,
+                longest / 60 % 10,
+                longest % 60 / 10,
+                longest % 10,
+            ];
+            // below the limit in one place, the next ones are free
+            let free = (0..i).any(|j| d[j] < max[j]);
             let max = match i {
-                0 => 0,
-                1 => LONGEST / 60,
-                2 if d[1] == LONGEST / 60 => LONGEST % 60 / 10,
+                _ if !free => max[i],
                 2 => 5,
-                _ if d[1] == LONGEST / 60 && d[2] == LONGEST % 60 / 10 => LONGEST % 10,
                 _ => 9,
             };
             let (m, n) = digit(white, tx + left * k, ty, k, max);
@@ -1437,22 +1488,23 @@ mod tests {
     }
 
     #[test]
-    fn no_timer_has_more_than_the_longest() {
-        let k = 1.0;
-        for (shown, want) in [(329, 329), (330, 330), (599, 0)] {
+    fn long_timers_need_certain_digits() {
+        for shown in [329, 330, 522, 599, 754] {
             let mut f = Frame {
                 w: 80,
                 h: 60,
                 rgb: [60u8, 40, 40].repeat(80 * 60),
             };
-            text(&mut f, 40.0, 30.0, k, shown, [40, 90, 150]);
-            let t = digits(&White(&f), 40.0, 30.0 - TEXT_Y, k, k);
-            assert!(t.secs <= LONGEST, "{shown} {}", t.secs);
-            if want > 0 {
-                assert_eq!(t.secs, want);
-            } else {
-                assert!(t.fit < 0.9);
+            text(&mut f, 40.0, 30.0, 1.0, shown, [40, 90, 150]);
+            let read = |f: &Frame| digits(&White(f), 40.0, 30.0 - TEXT_Y, 1.0, 1.0);
+            assert_eq!(read(&f).secs, shown);
+            // a line of the map across the minutes
+            for y in 26..40 {
+                put(&mut f, 36.0, y as f32, [250, 250, 250]);
+                put(&mut f, 37.0, y as f32, [250, 250, 250]);
             }
+            let t = read(&f);
+            assert!(t.secs <= USUAL || t.fit >= CERTAIN, "{shown} {}", t.secs);
         }
     }
 
