@@ -5,6 +5,19 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.8.1] – 2026-12-31
+
+### Changed
+
+- **Map:** closer to the in-game map: bases as white symbols on the colour of their owner, dark borders, a ring and the time left at a base with a running capture. Names no longer cover each other; zoom in for the rest.
+
+### Fixed
+
+- **Map:** with *Read timers from the in-game map* nearly every small base could be listed as a capture without a readable time. The app had measured the symbols at half their size and took the white line around every base for a timer.
+- **Map:** only bases with a link to an enemy can have a timer, no timer has more than 5:30, and only a faction with a link there (or the holder taking the base back) can be the one the time runs for.
+- **Map:** troop markers beside a base are no longer taken for a timer; the link Scarred Mesa Skydock – Regent Rock Garrison was missing.
+- **Map:** when the holder takes a base back, the new time counts at once.
+
 ## [1.8.0] – 2026-12-30
 
 ### Added

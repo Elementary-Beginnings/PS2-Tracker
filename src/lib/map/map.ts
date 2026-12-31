@@ -192,6 +192,41 @@ export function changes(prev: Territory | null, next: Territory, data: MapData):
   return out;
 }
 
+/** No timer of the game starts with more. */
+export const LONGEST_SECS = 330;
+/** Share of the ring that belongs to the faction the time runs for. */
+export function progress(ends: number, now: number): number {
+  return Math.max(0.03, Math.min(1, 1 - (ends - now) / LONGEST_SECS));
+}
+
+/** A name on the map: middle of its upper edge and size, pixels. */
+export interface Label {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Lower comes first; up to 3 is always shown. */
+  rank: number;
+  /** Upper edge of the second choice, above the symbol. */
+  above?: number;
+}
+type Box = Pick<Label, "x" | "y" | "w" | "h">;
+/** The names that fit without covering each other and the place of their upper edge. `taken`: symbols and other text. */
+export function placeLabels(labels: Label[], taken: Box[] = []): Map<number, number> {
+  const used = [...taken];
+  const shown = new Map<number, number>();
+  const hits = (a: Box, b: Box) => Math.abs(a.x - b.x) * 2 < a.w + b.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  for (const l of labels.toSorted((a, b) => a.rank - b.rank || a.id - b.id)) {
+    const at = [l.y, ...(l.above == null ? [] : [l.above])];
+    const y = at.find((y) => !used.some((u) => hits({ ...l, y }, u))) ?? (l.rank <= 3 ? l.y : null);
+    if (y == null) continue;
+    used.push({ ...l, y });
+    shown.set(l.id, y);
+  }
+  return shown;
+}
+
 /** "2:05"; at the end "0:00" until the decision is reported. */
 export function countdown(ends: number, now: number): string {
   const s = Math.max(0, Math.ceil(ends - now));

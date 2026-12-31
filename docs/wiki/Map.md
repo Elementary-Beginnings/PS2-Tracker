@@ -28,8 +28,8 @@ default setting (XWayland) the app can place it.
 - **Lattice**: links between two factions are dashed; that is the front line.
 - **Click a base** for its type, grid square, owner, connected bases and the
   factions that can attack it (they hold a linked base).
-- **Captures under way** shows running timers with the time left, in the colour
-  of the faction the time runs for; see [below](#timers-from-the-in-game-map).
+- **Captures under way** shows running timers with a ring and the time left, in the
+  colour of the faction the time runs for; see [below](#timers-from-the-in-game-map).
 - **Contested** stripes bases that are probably fought over, in the colour of
   the likely attacker, and lists them; see [below](#probably-contested).
 - **Latest captures** lists bases that were captured or defended in the last
@@ -62,12 +62,17 @@ capture or defence reported by Census ends them at once.
 - A timer can stop or start again while the in-game map is closed; *seen* says
   how old the reading is. 20 seconds after its end without a decision a timer is
   dropped.
+- Only bases at the front can have a timer (they have a link to an enemy), and
+  none has more than 5:30. Anything else is dropped as misread. The lattice in
+  Census lacks a few links of the game; at a base without an enemy link a timer
+  counts only if its ring and its digits can be read.
 - The map of the app must show the server you play on.
 - Linux: the game must run under X11 or XWayland (the default with Proton).
   Windows: windowed or borderless, with the game in the foreground.
 
-Checked with five pictures of one player (four parts of a screen, one full screen
-of 5120 × 1440): 36 of 37 timers found, none invented. 31 of them had a readable
+Checked with seven pictures of one player (six parts of a screen, one full screen
+of 5120 × 1440): 42 of 44 timers found. Up to 1.8.0 the last two gave some 30
+timers each that did not exist; since 1.8.1 none is invented. 37 had a readable
 time; one was 20 seconds off because a line of the map crosses the digit. The
 digits were learned from the same pictures, so other screens can do worse; at 1080p the
 last digit is sometimes misread. Several pictures in a row even that out.

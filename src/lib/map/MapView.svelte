@@ -9,8 +9,8 @@
   import raw from "./regions.json";
   import { demoTerritory } from "./demo";
   import {
-    CONTINENTS, HALF, MAP_WORLDS, SQUARE, addChanges, attackers, bounds, changes, contested, continentOf, countdown, drawn, gridOf, held, isFront, kind, neighbours, running, share, WARPGATE, typeName, withUpdate,
-    type Capture, type Change, type FacilityUpdate, type MapData, type ReaderState, type Region, type Territory, type TimerUpdate,
+    CONTINENTS, HALF, MAP_WORLDS, SQUARE, addChanges, attackers, bounds, changes, contested, continentOf, countdown, drawn, gridOf, held, isFront, kind, neighbours, placeLabels, progress, running, share, WARPGATE, typeName, withUpdate,
+    type Capture, type Change, type FacilityUpdate, type Kind, type Label, type MapData, type ReaderState, type Region, type Territory, type TimerUpdate,
   } from "./map";
 
   /** The map with its bar and side panel; `actions`: buttons at the end of the bar. */
@@ -291,6 +291,47 @@
     const kd = kind(r.t);
     return prefs.names || r.id === selectedId || fresh.has(r.id) || hotBy.has(r.id) || activeBy.has(r.id) || kd === "major" || kd === "gate" || (kd === "large" ? k < 7.5 : k < 4.5);
   };
+  /** Metres per unit of the symbols: they shrink a little in a small window. */
+  const u = $derived(k * Math.max(0.65, Math.min(1.25, 9.5 / k)));
+  const RADIUS: Record<Kind, number> = { gate: 10, major: 9.5, large: 7, small: 5.5 };
+  const FONT: Record<Kind, number> = { gate: 12, major: 12, large: 10.5, small: 10 };
+  /** Drawings inside the symbols, 10 × 10 units around the middle. */
+  const GLYPH: Record<number, string> = {
+    2: "M1-5L-3.4 1H-.4L-1 5L3.4-1H.4Z",
+    3: "M-1.6-4.6H1.6M-1-4.4V-1L-3.6 4H3.6L1-1V-4.4",
+    4: "M-3.6-3.6h2.6v2.6h-2.6zM1-3.6h2.6v2.6h-2.6zM-3.6 1h2.6v2.6h-2.6zM1 1h2.6v2.6h-2.6z",
+    5: "M-3.2 3V-1.4L-1.6-3H1.6L3.2-1.4V3H1V.6H-1V3Z",
+    7: "M0-4.8L4.2 3.4L0 1.4L-4.2 3.4Z",
+    16: "M1-5L-3.4 1H-.4L-1 5L3.4-1H.4Z",
+  };
+  const glyph = (t: number) => GLYPH[t] ?? (kind(t) === "major" ? "M0-4L4 0L0 4L-4 0Z" : kind(t) === "large" ? GLYPH[5]! : "M-1.6 0a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0");
+  /** Part of a ring that is open at the bottom, as on the in-game map. */
+  function arc(p: [number, number], r: number, from: number, to: number): string {
+    const at = (s: number) => {
+      const a = ((s - 0.5) * 250 * Math.PI) / 180;
+      return `${p[0] + r * Math.sin(a)} ${-p[1] - r * Math.cos(a)}`;
+    };
+    return `M${at(from)}A${r} ${r} 0 ${(to - from) * 250 > 180 ? 1 : 0} 1 ${at(to)}`;
+  }
+  /** Pixels from the middle of a base to the text below it. */
+  const below = (r: Region) => (RADIUS[kind(r.t)] * u) / k + 4;
+  const labels = $derived.by(() => {
+    const all: Label[] = [];
+    const taken: Pick<Label, "x" | "y" | "w" | "h">[] = [];
+    for (const r of cont.regions) {
+      if (!r.p) continue;
+      const kd = kind(r.t);
+      const [x, y] = [r.p[0] / k, -r.p[1] / k];
+      const size = (RADIUS[kd] * u) / k;
+      taken.push({ x, y: y - size, w: 2 * size, h: 2 * size });
+      const timer = activeBy.has(r.id);
+      if (timer) taken.push({ x, y: y + below(r), w: 38, h: 17 });
+      if (!named(r)) continue;
+      const rank = r.id === selectedId ? 0 : timer ? 1 : kd === "gate" ? 2 : kd === "major" ? 3 : hotBy.has(r.id) || fresh.has(r.id) ? 4 : kd === "large" ? 5 : 6;
+      all.push({ id: r.id, x, y: y + below(r) + (timer ? 18 : 0), w: r.n.length * FONT[kd] * 0.56, h: FONT[kd] + 2, rank, above: y - size - FONT[kd] - (timer ? 10 : 4) });
+    }
+    return placeLabels(all, taken);
+  });
   const pct = (n: number, total: number) => (total ? Math.round((n * 100) / total) : 0);
   const regionName = (zone: number, id: number) => data[zone]?.regions.find((r) => r.id === id)?.n ?? "?";
   const lines = Array.from({ length: 15 }, (_, i) => -HALF + (i + 1) * SQUARE);
@@ -386,26 +427,32 @@
         <g class="bases">
           {#each cont.regions as r (r.id)}
             {#if r.p}
-              {const kd = $derived(kind(r.t))}
-              {const s = $derived((kd === "gate" ? 7 : kd === "major" ? 5.5 : kd === "large" ? 4.5 : 3) * k)}
               {const f = $derived(owners?.[r.id] ?? 0)}
-              {#if kd === "major"}
-                <rect class="base" style:fill={f ? `var(--f${f})` : null} x={r.p[0] - s} y={-r.p[1] - s} width={2 * s} height={2 * s} transform="rotate(45 {r.p[0]} {-r.p[1]})" />
-              {:else}
-                <circle class="base" style:fill={f ? `var(--f${f})` : null} cx={r.p[0]} cy={-r.p[1]} r={s} />
+              {const c = $derived(activeBy.get(r.id))}
+              {const size = $derived(RADIUS[kind(r.t)] * u)}
+              {#if c}
+                {const part = $derived(c.ends == null ? 0 : progress(c.ends, second))}
+                <path class="ring back" d={arc(r.p, size + 4.5 * u, 0, 1)} />
+                <path class={["ring rest", { unread: c.ends == null }]} d={arc(r.p, size + 4.5 * u, 0, 1)} />
+                {#if part}<path class="ring" style:--lc={c.leader ? `var(--f${c.leader})` : "var(--warn)"} d={arc(r.p, size + 4.5 * u, 1 - part, 1)} />{/if}
               {/if}
+              <circle class="base" style:--fc={f ? `var(--f${f})` : "var(--muted)"} cx={r.p[0]} cy={-r.p[1]} r={size} />
+              <path class={["glyph", { line: r.t === 3 }]} d={glyph(r.t)} transform="translate({r.p[0]} {-r.p[1]}) scale({kind(r.t) === "major" || kind(r.t) === "gate" ? 1.15 * u : u})" />
             {/if}
           {/each}
           {#each cont.regions as r (r.id)}
             {const c = $derived(activeBy.get(r.id))}
             {#if c && r.p}
-              <text class="timer" style:--lc={c.leader ? `var(--f${c.leader})` : "var(--warn)"} x={r.p[0]} y={-r.p[1] + 20 * k} font-size={14 * k}>{c.ends == null ? "…" : countdown(c.ends, second)}</text>
+              {const y = $derived(-r.p[1] + below(r) * k)}
+              <rect class="pill" style:--lc={c.leader ? `var(--f${c.leader})` : "var(--warn)"} x={r.p[0] - 19 * k} {y} width={38 * k} height={17 * k} rx={5 * k} />
+              <text class="timer" x={r.p[0]} y={y + 13 * k} font-size={13 * k}>{c.ends == null ? "?" : countdown(c.ends, second)}</text>
             {/if}
           {/each}
           {#each cont.regions as r (r.id)}
-            {#if named(r)}
+            {const top = $derived(labels.get(r.id))}
+            {#if r.p && top != null}
               {const kd = $derived(kind(r.t))}
-              <text class="name n-{kd}" x={r.p![0]} y={-r.p![1] - (kd === "small" ? 7 : 11) * k} font-size={(kd === "small" ? 10 : kd === "large" ? 11 : 12.5) * k}>{r.n}</text>
+              <text class="name n-{kd}" x={r.p[0]} y={(top + FONT[kd]) * k} font-size={FONT[kd] * k}>{r.n}</text>
             {/if}
           {/each}
         </g>
@@ -656,17 +703,18 @@
   .ground {
     pointer-events: none;
   }
-  /* over the terrain: a tint and a line in the colour of the owner */
+  /* over the terrain: a tint in the colour of the owner, dark lines as in the game */
   .terrain .region {
-    fill: color-mix(in srgb, var(--fc) 30%, transparent);
-    stroke: color-mix(in srgb, var(--fc) 70%, #000);
+    fill: color-mix(in srgb, var(--fc) 42%, transparent);
+    stroke: rgb(0 0 0 / 0.6);
+    stroke-width: 1px;
   }
   .terrain .region:hover {
-    fill: color-mix(in srgb, var(--fc) 46%, transparent);
+    fill: color-mix(in srgb, var(--fc) 56%, transparent);
   }
   .terrain .link {
-    stroke: color-mix(in srgb, var(--fc) 65%, #fff);
-    opacity: 1;
+    stroke: color-mix(in srgb, var(--fc) 25%, #fff);
+    opacity: 0.85;
   }
   /* the pictures are the same in both colour schemes */
   .terrain .name,
@@ -680,9 +728,6 @@
   .terrain .gl {
     stroke: #fff;
     opacity: 0.25;
-  }
-  .terrain .base {
-    stroke: #0b0e13;
   }
   .terrain .outline {
     stroke: #fff;
@@ -708,23 +753,42 @@
   }
   /* probably contested: stripes in the colour of the attacker */
   .hot {
-    opacity: 0.75;
+    opacity: 0.5;
     pointer-events: none;
   }
   /* a capture under way: filled and framed in the colour it runs for */
   .active {
-    fill: color-mix(in srgb, var(--lc) 38%, transparent);
-    stroke: var(--lc);
-    stroke-width: 3px;
+    fill: color-mix(in srgb, var(--lc) 30%, transparent);
+    stroke: color-mix(in srgb, var(--lc) 70%, #fff);
+    stroke-width: 2.5px;
     vector-effect: non-scaling-stroke;
     pointer-events: none;
   }
+  .ring {
+    fill: none;
+    stroke: var(--lc);
+    stroke-width: 3px;
+    vector-effect: non-scaling-stroke;
+  }
+  .ring.back {
+    stroke: #0b0e13;
+    stroke-width: 6px;
+  }
+  .ring.rest {
+    stroke: #fff;
+  }
+  .ring.unread {
+    stroke: var(--warn);
+    stroke-dasharray: 4 3;
+  }
+  .pill {
+    fill: color-mix(in srgb, var(--lc) 35%, #0b0e13);
+    stroke: color-mix(in srgb, var(--lc) 70%, #fff);
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
+  }
   .timer {
     fill: #fff;
-    stroke: color-mix(in srgb, var(--lc) 60%, #000);
-    stroke-width: 5px;
-    paint-order: stroke;
-    vector-effect: non-scaling-stroke;
     text-anchor: middle;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
@@ -779,11 +843,21 @@
   .bases {
     pointer-events: none;
   }
+  /* white symbols on the darkened colour of the owner: readable on every ground */
   .base {
-    fill: var(--muted);
-    stroke: var(--bg);
+    fill: color-mix(in srgb, var(--fc) 78%, #000);
+    stroke: #fff;
     stroke-width: 1.5px;
     vector-effect: non-scaling-stroke;
+  }
+  .glyph {
+    fill: #fff;
+  }
+  .glyph.line {
+    fill: none;
+    stroke: #fff;
+    stroke-width: 1.2;
+    stroke-linejoin: round;
   }
   .name {
     fill: var(--text);
