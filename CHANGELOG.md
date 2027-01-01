@@ -5,6 +5,10 @@ after [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **Dependencies:** zbus 5.19.3 (Linux, D-Bus) fixes a deadlock that could stop a D-Bus service from answering (RUSTSEC-2026-0752).
+
 ## [1.9.1] – 2026-12-31
 
 ### Fixed
